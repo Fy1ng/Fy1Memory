@@ -1,0 +1,966 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import test from 'node:test';
+import {
+  commitDeleteCardPermanently,
+  commitSaveCard,
+  commitTransitionCardStatus,
+  reconcileIndexFromMarkdown,
+} from '../lib/commit.mjs';
+import { ensureConfigFile, loadConfig, saveConfigPatch } from '../lib/config.mjs';
+import {
+  getCardById,
+  getIndexStats,
+  listCards,
+  openSearchIndexDb,
+  openWorkflowDb,
+  suppressSqliteWarning,
+} from '../lib/db.mjs';
+import { runDreaming, shouldTriggerAutoDream } from '../lib/dreamer.mjs';
+import {
+  assertExtractionLease,
+  claimNextExtractionJob,
+  enqueueExtractionJob,
+  markExtractionCommitted,
+  markExtractionFailed,
+  processExtractionJob,
+  renewExtractionLease,
+} from '../lib/extractor.mjs';
+import { MemoryLlmClient, buildTextPrompt } from '../lib/llm-client.mjs';
+import { atomicWriteJson } from '../lib/lock.mjs';
+import { readProfileMarkdown, writeProfileMarkdown } from '../lib/markdown-store.mjs';
+import { ensureDataLayout, layoutPaths, projectPaths, resolveProjectIdentity } from '../lib/paths.mjs';
+import { buildSessionStartContext, hybridRetrieve } from '../lib/retriever.mjs';
+import { startMemorySidecar } from '../sidecars/memory/main.mjs';
+import { readClientScript, renderMemoryUiHtml } from '../sidecars/memory/ui/app.mjs';
+
+suppressSqliteWarning();
+
+function makeTempEnv(t) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fy1-reg-'));
+  const paths = layoutPaths(dir);
+  ensureDataLayout(paths);
+  const config = ensureConfigFile(paths.configPath);
+  const searchDb = openSearchIndexDb(paths.indexDbPath);
+  const workflowDb = openWorkflowDb(paths.workflowDbPath);
+  const extraClosers = [];
+  t.after(async () => {
+    for (const fn of extraClosers) {
+      try { await fn(); } catch {}
+    }
+    try { searchDb.close(); } catch {}
+    try { workflowDb.close(); } catch {}
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+  return { dir, paths, config, searchDb, workflowDb, onCleanup: fn => extraClosers.push(fn) };
+}
+
+test('Regression #1: Rendered UI scripts compile cleanly and UI POST endpoints enforce expectedContentHash', async t => {
+  for (const mode of ['aux', 'full']) {
+    const html = renderMemoryUiHtml({ mode, version: '0.1.0' });
+    const scripts = [...html.matchAll(/<script>([\s\S]*?)<\/script>/gi)].map(m => m[1]);
+    assert.ok(scripts.length >= 2, `Expected inline bootstrap and client scripts for mode=${mode}`);
+    for (const src of scripts) {
+      assert.doesNotThrow(() => new Function(src), `Inline script failed JS syntax parse in mode=${mode}`);
+    }
+  }
+  const clientJs = readClientScript();
+  assert.doesNotThrow(() => new Function(clientJs));
+  assert.match(clientJs, /isUserEditing/);
+  assert.match(clientJs, /expectedContentHash/);
+
+  // Verify standalone Sidecar UI POST endpoints enforce expectedContentHash
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fy1-ui-http-'));
+  const paths = layoutPaths(dir);
+  ensureDataLayout(paths);
+  atomicWriteJson(paths.configPath, { embedding: { enabled: false }, llm: { provider: 'off' } });
+  const sidecar = await startMemorySidecar({ standalonePort: 0, dataDirOverride: dir });
+  t.after(async () => {
+    await sidecar.shutdown();
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  const post = async (route, body) => {
+    const res = await fetch(`http://127.0.0.1:${sidecar.uiPort}${route}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+    return { status: res.status, json: await res.json() };
+  };
+
+  const saved = await post('/api/card/save', {
+    scope: 'global', type: 'user', title: 'UI并发测试卡', body: '初始正文内容', tags: ['ui'],
+  });
+  assert.equal(saved.status, 200);
+  const cardId = saved.json.card.id;
+  const origHash = saved.json.card.content_hash;
+
+  // Stale hash on status transition must be rejected
+  const staleStatus = await post('/api/card/status', {
+    id: cardId, nextStatus: 'archived', expectedContentHash: 'wrong_hash_0000',
+  });
+  assert.equal(staleStatus.status, 500);
+  assert.match(staleStatus.json.error, /Conflict/i);
+
+  // Matching hash succeeds
+  const okArchive = await post('/api/card/status', {
+    id: cardId, nextStatus: 'archived', expectedContentHash: origHash,
+  });
+  assert.equal(okArchive.status, 200);
+  const archivedHash = okArchive.json.card.content_hash;
+
+  // Stale hash on delete must be rejected
+  const staleDel = await post('/api/card/delete', { id: cardId, expectedContentHash: origHash });
+  assert.equal(staleDel.status, 500);
+  assert.match(staleDel.json.error, /Conflict/i);
+
+  // Matching hash deletes cleanly
+  const okDel = await post('/api/card/delete', { id: cardId, expectedContentHash: archivedHash });
+  assert.equal(okDel.status, 200);
+  assert.equal(okDel.json.deleted, true);
+});
+
+test('Regression #2: Mode 2B holds Dreaming & auto updates in pending_review without mutating active cards or profile.md', async t => {
+  const { paths, searchDb, workflowDb } = makeTempEnv(t);
+  writeProfileMarkdown(paths, '- 原始画像: 保持不变');
+
+  const c1 = await commitSaveCard({
+    paths, searchDb, workflowDb,
+    payload: { scope: 'global', type: 'user', title: '自动卡A', body: '昨天决定使用 Node 22 开发。', source: 'auto' },
+  });
+  const c2 = await commitSaveCard({
+    paths, searchDb, workflowDb,
+    payload: { scope: 'global', type: 'user', title: '自动卡B', body: '重复的 Node 22 偏好。', source: 'auto' },
+  });
+  const h1Before = c1.card.content_hash;
+  const h2Before = c2.card.content_hash;
+
+  // Switch to Mode 2B
+  const cfg2b = saveConfigPatch(paths.configPath, { writeMode: '2b' });
+
+  // Direct auto update to existing active card under 2B must NOT mutate active card in place
+  const direct2b = await commitSaveCard({
+    paths, searchDb, workflowDb,
+    payload: {
+      id: c1.card.id,
+      scope: 'global',
+      type: 'user',
+      title: '被2B拦下的改写',
+      body: '这条自动改写只能进待确认栏，不能覆写生效卡。',
+      source: 'auto',
+    },
+  });
+  assert.equal(direct2b.heldFor2bReview, true);
+  assert.equal(direct2b.card.status, 'pending_review');
+  assert.equal(direct2b.card.conflict_with, c1.card.id);
+  assert.notEqual(direct2b.card.id, c1.card.id);
+  assert.equal(getCardById(searchDb, c1.card.id).content_hash, h1Before);
+
+  // Dreaming under Mode 2B must NOT mutate active cards, retire cards, or overwrite profile.md
+  const dreamLlm = {
+    invokeJson: async () => ({
+      json: {
+        merges: [{
+          keep_id: c1.card.id,
+          retire_ids: [c2.card.id],
+          merged_title: '合并后的自动卡',
+          merged_body: '2026-12-22 决定使用 Node 22 开发。',
+          reason: '去重',
+        }],
+        supersedes: [{ old_id: c2.card.id, new_id: c1.card.id, reason: '旧卡' }],
+        date_updates: [{ id: c1.card.id, updated_body: '2026-12-22 决定使用 Node 22 开发。', reason: '绝对日期' }],
+        profile_markdown: '- 被 Dreaming 覆写的画像',
+      },
+      model: 'mock', transport: 'mock',
+    }),
+  };
+
+  const res = await runDreaming({ paths, config: cfg2b, searchDb, workflowDb, embedder: null, llmClient: dreamLlm, manual: true });
+  assert.equal(res.ok, true);
+  assert.equal(res.summary.mergesCount, 0);
+  assert.equal(res.summary.supersedesCount, 0);
+  assert.equal(res.summary.dateUpdatesCount, 0);
+  assert.equal(res.summary.profileUpdated, false);
+  assert.ok(res.summary.pendingCandidatesCount >= 2);
+  assert.equal(getCardById(searchDb, c1.card.id).status, 'active');
+  assert.equal(getCardById(searchDb, c1.card.id).content_hash, h1Before);
+  assert.equal(getCardById(searchDb, c2.card.id).status, 'active');
+  assert.equal(getCardById(searchDb, c2.card.id).content_hash, h2Before);
+  assert.equal(readProfileMarkdown(paths), '- 原始画像: 保持不变');
+});
+
+test('Regression #3: Auto-to-manual promotion changes content_hash and blocks in-flight Dreaming auto transitions', async t => {
+  const { paths, config, searchDb, workflowDb } = makeTempEnv(t);
+  const c1 = await commitSaveCard({
+    paths, searchDb, workflowDb,
+    payload: { scope: 'global', type: 'user', title: '编辑器偏好', body: '偏好紧凑字体与深色主题。', source: 'auto' },
+  });
+  const c2 = await commitSaveCard({
+    paths, searchDb, workflowDb,
+    payload: { scope: 'global', type: 'user', title: '字体偏好重复', body: '也提到了紧凑字体偏好。', source: 'auto' },
+  });
+
+  // Promote c2 to manual_ui with IDENTICAL title & body -> content_hash MUST change
+  const beforeHash = c2.card.content_hash;
+  const promoted = await commitTransitionCardStatus({
+    paths, searchDb, workflowDb,
+    id: c2.card.id, nextStatus: 'active', promoteToManual: true, actor: 'user',
+  });
+  assert.equal(promoted.card.source, 'manual_ui');
+  assert.notEqual(promoted.card.content_hash, beforeHash);
+
+  // Automatic status transition against manual_ui card MUST fail even without expectedContentHash
+  await assert.rejects(
+    () => commitTransitionCardStatus({
+      paths, searchDb, workflowDb,
+      id: c2.card.id, nextStatus: 'superseded', supersededBy: c1.card.id, actor: 'auto',
+    }),
+    err => err.code === 'EPROTECTED',
+  );
+
+  // Mid-flight promotion during Dreaming inference MUST be caught and skipped
+  const c3 = await commitSaveCard({
+    paths, searchDb, workflowDb,
+    payload: { scope: 'global', type: 'user', title: '并发提升卡', body: '稍后会在 Dreaming 推理中被用户手动锁定。', source: 'auto' },
+  });
+  const dreamLlm = {
+    invokeJson: async () => {
+      // Simulate user promoting c3 mid-flight while Dreaming LLM is running
+      await commitTransitionCardStatus({
+        paths, searchDb, workflowDb,
+        id: c3.card.id, nextStatus: 'active', promoteToManual: true, actor: 'user',
+      });
+      return {
+        json: {
+          merges: [],
+          supersedes: [{ old_id: c3.card.id, new_id: c1.card.id, reason: 'stale plan' }],
+          date_updates: [],
+          profile_markdown: '',
+        },
+        model: 'mock', transport: 'mock',
+      };
+    },
+  };
+  const res = await runDreaming({ paths, config, searchDb, workflowDb, embedder: null, llmClient: dreamLlm, manual: true });
+  assert.equal(res.summary.supersedesCount, 0);
+  assert.ok(res.summary.details.skippedConflicts.includes(c3.card.id));
+  assert.equal(getCardById(searchDb, c3.card.id).status, 'active');
+  assert.equal(getCardById(searchDb, c3.card.id).source, 'manual_ui');
+});
+
+test('Regression #4: Long transcript processes chronologically in multi-batches without skipping turns, and buildTextPrompt keeps valid JSON', async t => {
+  const { paths, config, searchDb, workflowDb } = makeTempEnv(t);
+  const trPath = path.join(paths.dataDir, 'long-conv.jsonl');
+  const lines = [];
+  for (let i = 0; i < 7; i++) {
+    lines.push(JSON.stringify({
+      step_index: i * 2,
+      source: 'USER_EXPLICIT',
+      type: 'USER_INPUT',
+      status: 'DONE',
+      content: `<USER_REQUEST>TURN_MARKER_${i} ${'A'.repeat(2100)}</USER_REQUEST>`,
+    }));
+    lines.push(JSON.stringify({
+      step_index: i * 2 + 1,
+      source: 'MODEL',
+      type: 'PLANNER_RESPONSE',
+      status: 'DONE',
+      content: `REPLY_MARKER_${i} ${'B'.repeat(400)}`,
+    }));
+  }
+  fs.writeFileSync(trPath, lines.join('\n') + '\n', 'utf8');
+
+  enqueueExtractionJob(workflowDb, { conversationId: 'conv-long', transcriptPath: trPath, targetStep: 13 });
+  const seenMarkers = [];
+  const llm = {
+    invokeJson: async ({ payload }) => {
+      for (const m of payload.conversation_slice) {
+        const hit = /TURN_MARKER_(\d+)/.exec(m.text);
+        if (hit) seenMarkers.push(Number(hit[1]));
+      }
+      return { json: { memories: [] }, model: 'mock', transport: 'mock' };
+    },
+  };
+
+  // Batch 1 (strictly < 14,000 chars -> must stop mid-transcript and leave queue pending)
+  const j1 = claimNextExtractionJob(workflowDb, { workerId: 'w1' });
+  const r1 = await processExtractionJob({ paths, config, searchDb, workflowDb, embedder: null, llmClient: llm, job: j1 });
+  assert.equal(r1.hasMore, true);
+  assert.ok(r1.committedStep < 13);
+  const q1 = workflowDb.prepare("SELECT state FROM extraction_queue WHERE conversation_id = 'conv-long'").get();
+  assert.equal(q1.state, 'pending');
+
+  // Batch 2 -> must continue chronologically and finish all remaining turns
+  const j2 = claimNextExtractionJob(workflowDb, { workerId: 'w1' });
+  const r2 = await processExtractionJob({ paths, config, searchDb, workflowDb, embedder: null, llmClient: llm, job: j2 });
+  assert.equal(r2.hasMore, false);
+  assert.equal(r2.committedStep, 13);
+  const q2 = workflowDb.prepare("SELECT state FROM extraction_queue WHERE conversation_id = 'conv-long'").get();
+  assert.equal(q2.state, 'committed');
+  assert.deepEqual(seenMarkers, [0, 1, 2, 3, 4, 5, 6], 'Every single turn must be processed chronologically without skips');
+
+  // Structural JSON prompt shrinking must ALWAYS yield parseable JSON
+  const hugePayload = {
+    existing_memories: Array.from({ length: 40 }, (_, i) => ({ id: `m${i}`, summary: 'X'.repeat(300) })),
+    conversation_slice: Array.from({ length: 12 }, (_, i) => ({ role: 'user', text: `msg_${i}_` + 'Y'.repeat(2000) })),
+  };
+  const compact = buildTextPrompt('System prompt.', hugePayload, 3500);
+  assert.ok(compact.length <= 3500, `Expected <= 3500 chars, got ${compact.length}`);
+  const start = compact.indexOf('{');
+  const end = compact.lastIndexOf('}');
+  assert.doesNotThrow(() => JSON.parse(compact.slice(start, end + 1)));
+});
+
+test('Regression #5: Scope isolation in extraction/Dreaming, excludedProjects filter, and pre-truncation scopeFilter', async t => {
+  const { paths, searchDb, workflowDb } = makeTempEnv(t);
+  const cfg = saveConfigPatch(paths.configPath, {
+    privacy: { excludedProjects: ['proj_secret'] },
+  });
+
+  const g1 = await commitSaveCard({
+    paths, searchDb, workflowDb,
+    payload: { scope: 'global', type: 'user', title: '全局卡', body: '全局内容。', source: 'auto' },
+  });
+  const pA = await commitSaveCard({
+    paths, searchDb, workflowDb,
+    payload: { scope: 'project', project_key: 'proj_alpha', type: 'project', title: 'Alpha项目卡', body: 'Alpha 决策。', source: 'auto' },
+  });
+  const pB = await commitSaveCard({
+    paths, searchDb, workflowDb,
+    payload: { scope: 'project', project_key: 'proj_beta', type: 'project', title: 'Beta项目卡', body: 'Beta 决策。', source: 'auto' },
+  });
+  const pSec = await commitSaveCard({
+    paths, searchDb, workflowDb,
+    payload: { scope: 'project', project_key: 'proj_secret', type: 'project', title: '私密项目卡', body: '绝不发送给LLM。', source: 'auto' },
+  });
+
+  // 1. Project-less extraction MUST only include global cards in existing_memories
+  const trPath = path.join(paths.dataDir, 'noproj.jsonl');
+  fs.writeFileSync(trPath, JSON.stringify({ step_index: 0, source: 'USER_EXPLICIT', type: 'USER_INPUT', status: 'DONE', content: '随便聊聊技术架构' }) + '\n', 'utf8');
+  enqueueExtractionJob(workflowDb, { conversationId: 'conv-noproj', transcriptPath: trPath, projectKey: '', targetStep: 0 });
+  const j = claimNextExtractionJob(workflowDb, { workerId: 'w1' });
+  let capturedExisting = null;
+  await processExtractionJob({
+    paths, config: cfg, searchDb, workflowDb, embedder: null, job: j,
+    llmClient: {
+      invokeJson: async ({ payload }) => {
+        capturedExisting = payload.existing_memories;
+        return { json: { memories: [] }, model: 'mock', transport: 'mock' };
+      },
+    },
+  });
+  assert.deepEqual(capturedExisting.map(m => m.id), [g1.card.id]);
+
+  // 2. Dreaming MUST exclude proj_secret AND reject cross-scope merges/supersedes
+  let dreamCardsSent = null;
+  const dreamRes = await runDreaming({
+    paths, config: cfg, searchDb, workflowDb, embedder: null, manual: true,
+    llmClient: {
+      invokeJson: async ({ payload }) => {
+        dreamCardsSent = payload.active_cards;
+        return {
+          json: {
+            merges: [{ keep_id: pA.card.id, retire_ids: [pB.card.id], merged_title: 'Cross', merged_body: 'Cross merge body', reason: 'bad' }],
+            supersedes: [{ old_id: pA.card.id, new_id: g1.card.id, reason: 'cross scope' }],
+            date_updates: [],
+            profile_markdown: '',
+          },
+          model: 'mock', transport: 'mock',
+        };
+      },
+    },
+  });
+  assert.ok(!dreamCardsSent.some(c => c.id === pSec.card.id), 'Excluded project card must never be sent to Dreaming LLM');
+  assert.equal(dreamRes.summary.mergesCount, 0);
+  assert.equal(dreamRes.summary.supersedesCount, 0);
+  assert.equal(dreamRes.summary.skippedCrossScopeCount, 2);
+  assert.equal(getCardById(searchDb, pA.card.id).status, 'active');
+  assert.equal(getCardById(searchDb, pB.card.id).status, 'active');
+
+  // 3. Pre-truncation scopeFilter: 6 global cards with same token must NOT crowd out 1 project card when scopeFilter='project'
+  for (let i = 0; i < 6; i++) {
+    await commitSaveCard({
+      paths, searchDb, workflowDb,
+      payload: {
+        scope: 'global', type: 'reference', title: `全局管线说明 ${i}`,
+        body: `这里详细讨论 quantum_pipeline_token 的全局配置 ${i}`, source: 'explicit',
+      },
+    });
+  }
+  const projMatch = await commitSaveCard({
+    paths, searchDb, workflowDb,
+    payload: {
+      scope: 'project', project_key: 'proj_alpha', type: 'project', title: 'Alpha 管线特例',
+      body: 'Alpha 仓库对 quantum_pipeline_token 有独立约束。', source: 'auto',
+    },
+  });
+  const hits = hybridRetrieve({
+    searchDb, query: 'quantum_pipeline_token', scopeFilter: 'project', projectKey: 'proj_alpha', config: cfg, maxCards: 2,
+  });
+  assert.equal(hits.length, 1);
+  assert.equal(hits[0].card.id, projMatch.card.id);
+});
+
+test('Regression #6: MemoryLlmClient.invokeJson deeply redacts secrets in existing cards, profile, and transcript before egress', async t => {
+  const { paths, config } = makeTempEnv(t);
+  let captured = null;
+  const client = new MemoryLlmClient({
+    paths,
+    transportOverride: async ({ payload }) => {
+      captured = payload;
+      return { json: { memories: [] }, model: 'mock', transport: 'mock' };
+    },
+  });
+
+  await client.invokeJson({
+    config,
+    systemPrompt: 'sys',
+    kind: 'dream',
+    payload: {
+      profile_markdown: 'my token is nvapi-1234567890abcdef1234567890abcd',
+      active_cards: [
+        { title: 'API key sk-proj-abcdefghijklmnopqrstuvwxyz1234', body: 'password=TopSecretValue999' },
+      ],
+      conversation_slice: [
+        { role: 'user', text: 'Authorization: Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.aaa.bbb' },
+      ],
+    },
+  });
+
+  const dumped = JSON.stringify(captured);
+  assert.ok(!dumped.includes('nvapi-1234567890'));
+  assert.ok(!dumped.includes('sk-proj-abcdefgh'));
+  assert.ok(!dumped.includes('TopSecretValue999'));
+  assert.ok(!dumped.includes('eyJhbGciOiJIUzI1NiIs'));
+  assert.match(dumped, /\[REDACTED/);
+});
+
+test('Regression #7 & #8: Corrupt config fails closed AND Dreaming enforces exponential failure backoff', async t => {
+  const { paths, config, workflowDb } = makeTempEnv(t);
+  saveConfigPatch(paths.configPath, { privacy: { excludedProjects: ['vault-private'] } });
+
+  // Corrupt JSON -> fail-closed lockdown while preserving last-good excludedProjects
+  fs.writeFileSync(paths.configPath, '{ broken json !!!', 'utf8');
+  const badJsonCfg = loadConfig(paths.configPath);
+  assert.equal(badJsonCfg.enabled, false);
+  assert.equal(badJsonCfg.writeMode, '2b');
+  assert.equal(badJsonCfg.llm.provider, 'off');
+  assert.equal(badJsonCfg.dreaming.enabled, false);
+  assert.ok(badJsonCfg._configError);
+  assert.deepEqual(badJsonCfg.privacy.excludedProjects, ['vault-private']);
+
+  // Out-of-bounds config -> same fail-closed lockdown
+  fs.writeFileSync(paths.configPath, JSON.stringify({ enabled: true, retrieval: { vecMinScore: 99 } }), 'utf8');
+  const badValCfg = loadConfig(paths.configPath);
+  assert.equal(badValCfg.enabled, false);
+  assert.equal(badValCfg.writeMode, '2b');
+  assert.equal(badValCfg.llm.provider, 'off');
+  assert.ok(badValCfg._configError);
+
+  // Seed 6 extraction cursors so conversation threshold is met
+  for (let i = 0; i < 6; i++) {
+    workflowDb.prepare(
+      "INSERT INTO extraction_cursors (conversation_id, last_committed_step, updated_at) VALUES (?, 5, '2026-12-23T00:00:00.000Z')",
+    ).run(`c_${i}`);
+  }
+
+  // Disabled config NEVER triggers auto-Dream
+  assert.equal(shouldTriggerAutoDream(workflowDb, badValCfg).due, false);
+  assert.equal(shouldTriggerAutoDream(workflowDb, badValCfg).reason, 'disabled');
+
+  // Exponential failure backoff on Dreaming runs
+  const baseMs = Date.parse('2026-12-23T10:00:00.000Z');
+  workflowDb.prepare(
+    "INSERT INTO dream_runs (id, started_at, finished_at, status, conversations_processed, summary_json) VALUES ('d1', ?, ?, 'failed', 0, '{}')",
+  ).run(new Date(baseMs - 10_000).toISOString(), new Date(baseMs).toISOString());
+
+  // 5 seconds after 1st failure -> blocked by 15m backoff
+  const g1 = shouldTriggerAutoDream(workflowDb, config, baseMs + 5_000);
+  assert.equal(g1.due, false);
+  assert.equal(g1.reason, 'failure_backoff');
+  assert.equal(g1.consecutiveFailures, 1);
+
+  // 16 minutes after 1st failure -> eligible again
+  const g2 = shouldTriggerAutoDream(workflowDb, config, baseMs + 16 * 60_000);
+  assert.equal(g2.due, true);
+
+  // Add 2nd consecutive failure -> needs 60m backoff
+  workflowDb.prepare(
+    "INSERT INTO dream_runs (id, started_at, finished_at, status, conversations_processed, summary_json) VALUES ('d2', ?, ?, 'failed', 0, '{}')",
+  ).run(new Date(baseMs + 16 * 60_000).toISOString(), new Date(baseMs + 16 * 60_000 + 2000).toISOString());
+  const g3 = shouldTriggerAutoDream(workflowDb, config, baseMs + 40 * 60_000);
+  assert.equal(g3.due, false);
+  assert.equal(g3.reason, 'failure_backoff');
+  assert.equal(g3.consecutiveFailures, 2);
+});
+
+test('Regression #9: Extraction lease_token fencing blocks stale worker writes, cursor commits, and failure overwrites', async t => {
+  const { paths, config, searchDb, workflowDb } = makeTempEnv(t);
+  const trPath = path.join(paths.dataDir, 'lease.jsonl');
+  fs.writeFileSync(trPath, JSON.stringify({ step_index: 2, source: 'USER_EXPLICIT', type: 'USER_INPUT', status: 'DONE', content: '记录一条租约测试记忆' }) + '\n', 'utf8');
+
+  enqueueExtractionJob(workflowDb, { conversationId: 'conv-lease', transcriptPath: trPath, targetStep: 2 });
+  const jobA = claimNextExtractionJob(workflowDb, { workerId: 'worker-A', leaseMs: 15_000 });
+  assert.ok(jobA.lease_token);
+
+  // Simulate lease expiry & Worker B taking over while Worker A is stuck in slow LLM call
+  let jobB = null;
+  const slowLlmA = {
+    invokeJson: async () => {
+      workflowDb.prepare("UPDATE extraction_queue SET lease_until = 1 WHERE conversation_id = 'conv-lease'").run();
+      jobB = claimNextExtractionJob(workflowDb, { workerId: 'worker-B', leaseMs: 60_000 });
+      assert.ok(jobB && jobB.lease_token !== jobA.lease_token);
+      return {
+        json: {
+          memories: [{
+            action: 'add', scope: 'global', type: 'user',
+            title: '过期 Worker A 幻影卡片', body: '绝对不能被过期租约写入磁盘。',
+          }],
+        },
+        model: 'mock', transport: 'mock',
+      };
+    },
+  };
+
+  await assert.rejects(
+    () => processExtractionJob({ paths, config, searchDb, workflowDb, embedder: null, llmClient: slowLlmA, job: jobA }),
+    err => err.code === 'ELEASELOST',
+  );
+  assert.equal(listCards(searchDb).length, 0, 'Stale worker must not commit any card');
+
+  // Stale worker calling markExtractionCommitted or markExtractionFailed MUST NOT touch Worker B's running lease
+  const staleCommit = markExtractionCommitted(workflowDb, 'conv-lease', 2, 2, { leaseToken: jobA.lease_token });
+  assert.equal(staleCommit.committed, false);
+  const staleFail = markExtractionFailed(workflowDb, 'conv-lease', 'late error', { leaseToken: jobA.lease_token });
+  assert.equal(staleFail.updated, false);
+
+  const row = workflowDb.prepare("SELECT state, claimed_by, lease_token FROM extraction_queue WHERE conversation_id = 'conv-lease'").get();
+  assert.equal(row.state, 'running');
+  assert.equal(row.claimed_by, 'worker-B');
+  assert.equal(row.lease_token, jobB.lease_token);
+});
+
+test('Regression #10 & #11: Stale edit never resurrects deleted card; deleting last project card clears project INDEX.md', async t => {
+  const { paths, config, searchDb, workflowDb } = makeTempEnv(t);
+
+  const saved = await commitSaveCard({
+    paths, searchDb, workflowDb,
+    payload: { scope: 'project', project_key: 'proj_cleanup', type: 'project', title: '唯一项目卡片', body: '删除后索引必须清空。', source: 'explicit' },
+  });
+  const origHash = saved.card.content_hash;
+  const cardFile = saved.card.file_path;
+
+  // Verify SessionStart initially injects the project card
+  const projectIdentity = { projectKey: 'proj_cleanup', displayName: 'cleanup-app' };
+  const startBefore = buildSessionStartContext({ paths, config, projectIdentity, workflowDb, conversationId: 'conv-start-1' });
+  assert.match(startBefore, /唯一项目卡片/);
+
+  // Delete card permanently, then try stale edit with old expectedContentHash -> MUST throw ECONFLICT, never resurrect!
+  await commitDeleteCardPermanently({ paths, searchDb, workflowDb, id: saved.card.id, expectedContentHash: origHash });
+  await assert.rejects(
+    () => commitSaveCard({
+      paths, searchDb, workflowDb,
+      expectedContentHash: origHash,
+      payload: { id: saved.card.id, scope: 'project', project_key: 'proj_cleanup', type: 'project', title: '复活测试', body: '绝不能复活', source: 'manual_ui' },
+    }),
+    err => err.code === 'ECONFLICT',
+  );
+  assert.equal(fs.existsSync(cardFile), false);
+
+  // Test external file deletion + reconcileIndexFromMarkdown clearing last project's INDEX.md
+  const saved2 = await commitSaveCard({
+    paths, searchDb, workflowDb,
+    payload: { scope: 'project', project_key: 'proj_cleanup', type: 'project', title: '外部删除项目卡', body: '手动删文件后由重建索引清空。', source: 'explicit' },
+  });
+  fs.unlinkSync(saved2.card.file_path);
+  await reconcileIndexFromMarkdown({ paths, searchDb });
+
+  const idxText = fs.readFileSync(projectPaths(paths, 'proj_cleanup').indexPath, 'utf8');
+  assert.ok(!idxText.includes('外部删除项目卡'), 'Project INDEX.md must be cleared when last card is removed');
+  const startAfter = buildSessionStartContext({ paths, config, projectIdentity, workflowDb, conversationId: 'conv-start-2' });
+  assert.equal(startAfter, null, 'SessionStart must not inject stale deleted project card');
+
+  // Also verify getIndexStats counts embedded strictly against active + pending_review
+  const stats = getIndexStats(searchDb);
+  assert.equal(stats.embedded, 0);
+  assert.equal(stats.pendingEmbed, 0);
+});
+
+test('Round-2 B1: Empty, whitespace, non-object config.json & bad boolean types all fail closed while preserving last-good backup', t => {
+  const { paths } = makeTempEnv(t);
+  saveConfigPatch(paths.configPath, { privacy: { excludedProjects: ['keep-this-excluded'] } });
+
+  for (const badRaw of ['', '   \n\t  ', 'null', '[]', '123', '"hello"', JSON.stringify({ dreaming: { enabled: 'yes' } })]) {
+    fs.writeFileSync(paths.configPath, badRaw, 'utf8');
+    const cfg = loadConfig(paths.configPath);
+    assert.equal(cfg.enabled, false, `Expected enabled=false for raw=${JSON.stringify(badRaw)}`);
+    assert.equal(cfg.writeMode, '2b');
+    assert.equal(cfg.llm.provider, 'off');
+    assert.equal(cfg.dreaming.enabled, false);
+    assert.ok(cfg._configError);
+    assert.deepEqual(cfg.privacy.excludedProjects, ['keep-this-excluded']);
+  }
+});
+
+test('Round-2 B2 & B3: Path/parent-dir privacy exclusions apply to Dreaming AND project-less extraction never leaks explicit project writes', async t => {
+  const { paths, searchDb, workflowDb } = makeTempEnv(t);
+  const wsRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'fy1-excl-'));
+  t.after(() => fs.rmSync(wsRoot, { recursive: true, force: true }));
+
+  const exactExcludedRepo = path.join(wsRoot, 'secret-direct');
+  const parentExcludedDir = path.join(wsRoot, 'confidential-group');
+  const childExcludedRepo = path.join(parentExcludedDir, 'child-repo');
+  const normalRepo = path.join(wsRoot, 'public-repo');
+  for (const d of [exactExcludedRepo, childExcludedRepo, normalRepo]) fs.mkdirSync(d, { recursive: true });
+
+  const idExact = resolveProjectIdentity(exactExcludedRepo);
+  const idChild = resolveProjectIdentity(childExcludedRepo);
+  const idPublic = resolveProjectIdentity(normalRepo);
+
+  const cfg = saveConfigPatch(paths.configPath, {
+    privacy: { excludedProjects: [exactExcludedRepo, parentExcludedDir] },
+  });
+
+  const cExact = await commitSaveCard({
+    paths, searchDb, workflowDb, workspacePath: idExact.rootPath,
+    payload: { scope: 'project', project_key: idExact.projectKey, type: 'project', title: '直排私密卡', body: '直接路径排除内容', source: 'explicit', origin_conversation: 'conv-mix' },
+  });
+  const cChild = await commitSaveCard({
+    paths, searchDb, workflowDb, workspacePath: idChild.rootPath,
+    payload: { scope: 'project', project_key: idChild.projectKey, type: 'project', title: '父目录私密卡', body: '父目录排除内容', source: 'explicit', origin_conversation: 'conv-mix' },
+  });
+  const cPub = await commitSaveCard({
+    paths, searchDb, workflowDb, workspacePath: idPublic.rootPath,
+    payload: { scope: 'project', project_key: idPublic.projectKey, type: 'project', title: '公开项目卡', body: '允许整理的项目内容', source: 'explicit', origin_conversation: 'conv-mix' },
+  });
+  const cGlobal = await commitSaveCard({
+    paths, searchDb, workflowDb,
+    payload: { scope: 'global', type: 'user', title: '全局显式卡', body: '允许无项目会话看到的全局内容', source: 'explicit', origin_conversation: 'conv-mix' },
+  });
+
+  // B2: Dreaming must exclude BOTH exact path AND parent directory path projects
+  let sentDreamIds = null;
+  await runDreaming({
+    paths, config: cfg, searchDb, workflowDb, embedder: null, manual: true,
+    llmClient: {
+      invokeJson: async ({ payload }) => {
+        sentDreamIds = payload.active_cards.map(c => c.id);
+        return { json: { merges: [], supersedes: [], date_updates: [], profile_markdown: '' }, model: 'mock', transport: 'mock' };
+      },
+    },
+  });
+  assert.ok(!sentDreamIds.includes(cExact.card.id), 'Exact path excluded project must not enter Dreaming');
+  assert.ok(!sentDreamIds.includes(cChild.card.id), 'Parent-dir excluded project must not enter Dreaming');
+  assert.ok(sentDreamIds.includes(cPub.card.id));
+  assert.ok(sentDreamIds.includes(cGlobal.card.id));
+
+  // B3: Project-less extraction in same conversation 'conv-mix' must NEVER leak project titles in recent_explicit_writes
+  const trPath = path.join(paths.dataDir, 'mix.jsonl');
+  fs.writeFileSync(trPath, JSON.stringify({ step_index: 0, source: 'USER_EXPLICIT', type: 'USER_INPUT', status: 'DONE', content: '全局聊聊工具链偏好' }) + '\n', 'utf8');
+  enqueueExtractionJob(workflowDb, { conversationId: 'conv-mix', transcriptPath: trPath, projectKey: '', targetStep: 0 });
+  const job = claimNextExtractionJob(workflowDb, { workerId: 'w-b3' });
+  let capturedPayload = null;
+  await processExtractionJob({
+    paths, config: cfg, searchDb, workflowDb, embedder: null, job,
+    llmClient: {
+      invokeJson: async ({ payload }) => {
+        capturedPayload = payload;
+        return { json: { memories: [] }, model: 'mock', transport: 'mock' };
+      },
+    },
+  });
+  assert.deepEqual(capturedPayload.existing_memories.map(m => m.id), [cGlobal.card.id]);
+  assert.deepEqual(capturedPayload.recent_explicit_writes.map(w => w.id), [cGlobal.card.id]);
+});
+
+test('Round-2 B4: Mixed-scope Dreaming merge rejects entire group in BOTH 2A and 2B without writing blended body', async t => {
+  const { paths, config, searchDb, workflowDb } = makeTempEnv(t);
+  const g1 = await commitSaveCard({
+    paths, searchDb, workflowDb,
+    payload: { scope: 'global', type: 'user', title: '全局A', body: '原始全局A正文', source: 'auto' },
+  });
+  const g2 = await commitSaveCard({
+    paths, searchDb, workflowDb,
+    payload: { scope: 'global', type: 'user', title: '全局B', body: '原始全局B正文', source: 'auto' },
+  });
+  const p1 = await commitSaveCard({
+    paths, searchDb, workflowDb,
+    payload: { scope: 'project', project_key: 'proj_x', type: 'project', title: '项目X私密', body: '项目X内部细节', source: 'auto' },
+  });
+
+  const mixedLlm = {
+    invokeJson: async () => ({
+      json: {
+        merges: [{
+          keep_id: g1.card.id,
+          retire_ids: [g2.card.id, p1.card.id],
+          merged_title: '混杂全局与项目X',
+          merged_body: '包含项目X内部细节的混合正文',
+          reason: 'mixed',
+        }],
+        supersedes: [],
+        date_updates: [],
+        profile_markdown: '',
+      },
+      model: 'mock', transport: 'mock',
+    }),
+  };
+
+  // Mode 2A
+  const res2a = await runDreaming({ paths, config, searchDb, workflowDb, embedder: null, llmClient: mixedLlm, manual: true });
+  assert.equal(res2a.summary.mergesCount, 0);
+  assert.equal(res2a.summary.skippedCrossScopeCount, 1);
+  assert.equal(getCardById(searchDb, g1.card.id).body, '原始全局A正文');
+  assert.equal(getCardById(searchDb, g2.card.id).status, 'active');
+  assert.equal(getCardById(searchDb, p1.card.id).status, 'active');
+
+  // Mode 2B
+  const cfg2b = saveConfigPatch(paths.configPath, { writeMode: '2b' });
+  const res2b = await runDreaming({ paths, config: cfg2b, searchDb, workflowDb, embedder: null, llmClient: mixedLlm, manual: true });
+  assert.equal(res2b.summary.pendingCandidatesCount, 0);
+  assert.equal(res2b.summary.skippedCrossScopeCount, 1);
+  assert.equal(listCards(searchDb, { status: 'pending_review' }).length, 0);
+});
+
+test('Round-2 B5: Long sessions never drop trailing assistant replies or overflow print transport without cursor backpressure', async t => {
+  const { paths, config, searchDb, workflowDb } = makeTempEnv(t);
+
+  // Path 1: 6 alternating turns of 2500 chars each (U0, A1, U2, A3, U4, A5)
+  const tr1 = path.join(paths.dataDir, 'six-turns.jsonl');
+  const lines1 = [];
+  for (let i = 0; i < 6; i++) {
+    const isUser = i % 2 === 0;
+    lines1.push(JSON.stringify({
+      step_index: i,
+      source: isUser ? 'USER_EXPLICIT' : 'MODEL',
+      type: isUser ? 'USER_INPUT' : 'PLANNER_RESPONSE',
+      status: 'DONE',
+      content: `${isUser ? 'U' : 'A'}_MSG_${i}_` + 'X'.repeat(2450),
+    }));
+  }
+  fs.writeFileSync(tr1, lines1.join('\n') + '\n', 'utf8');
+  enqueueExtractionJob(workflowDb, { conversationId: 'conv-six', transcriptPath: tr1, targetStep: 5 });
+
+  const sentSix = [];
+  let guard = 0;
+  while (guard++ < 10) {
+    const job = claimNextExtractionJob(workflowDb, { workerId: 'w-six' });
+    if (!job) break;
+    await processExtractionJob({
+      paths, config, searchDb, workflowDb, embedder: null, job,
+      llmClient: {
+        invokeJson: async ({ payload }) => {
+          for (const m of payload.conversation_slice) {
+            const hit = /([UA]_MSG_\d+)_/.exec(m.text);
+            if (hit) sentSix.push(hit[1]);
+          }
+          return { json: { memories: [] }, model: 'mock', transport: 'mock' };
+        },
+      },
+    });
+  }
+  assert.deepEqual(sentSix, ['U_MSG_0', 'A_MSG_1', 'U_MSG_2', 'A_MSG_3', 'U_MSG_4', 'A_MSG_5']);
+
+  // Path 2: 200 short messages under tight transport prompt cap (e.g. Windows print transport budget = 6000)
+  const tr2 = path.join(paths.dataDir, 'many-short.jsonl');
+  const lines2 = [];
+  for (let i = 0; i < 200; i++) {
+    const isUser = i % 2 === 0;
+    lines2.push(JSON.stringify({
+      step_index: i,
+      source: isUser ? 'USER_EXPLICIT' : 'MODEL',
+      type: isUser ? 'USER_INPUT' : 'PLANNER_RESPONSE',
+      status: 'DONE',
+      content: `SHORT_TAG_${i}_1234567890`,
+    }));
+  }
+  fs.writeFileSync(tr2, lines2.join('\n') + '\n', 'utf8');
+  enqueueExtractionJob(workflowDb, { conversationId: 'conv-short', transcriptPath: tr2, targetStep: 199 });
+
+  const sentShort = [];
+  guard = 0;
+  while (guard++ < 50) {
+    const job = claimNextExtractionJob(workflowDb, { workerId: 'w-short' });
+    if (!job) break;
+    await processExtractionJob({
+      paths, config, searchDb, workflowDb, embedder: null, job, maxPromptChars: 6000,
+      llmClient: {
+        invokeJson: async ({ systemPrompt, payload }) => {
+          // Verify print builder accepts the exact payload without dropping any turn
+          assert.doesNotThrow(() => buildTextPrompt(systemPrompt, payload, 6000, { forbidConversationDrop: true }));
+          for (const m of payload.conversation_slice) {
+            const hit = /SHORT_TAG_(\d+)_/.exec(m.text);
+            if (hit) sentShort.push(Number(hit[1]));
+          }
+          return { json: { memories: [] }, model: 'mock', transport: 'mock' };
+        },
+      },
+    });
+  }
+  assert.equal(sentShort.length, 200);
+  assert.deepEqual(sentShort, Array.from({ length: 200 }, (_, i) => i));
+
+  // Verify buildTextPrompt refuses silent drop when forbidConversationDrop=true
+  assert.throws(
+    () => buildTextPrompt('sys', { conversation_slice: Array.from({ length: 200 }, (_, i) => ({ role: 'user', text: `m_${i}_` + 'Z'.repeat(50) })) }, 2000, { forbidConversationDrop: true }),
+    err => err.code === 'EPROMPTTOOLARGE',
+  );
+});
+
+test('Round-2 B6: Mid-flight disable or 2A->2B switch during Dreaming inference/embedding blocks active card & profile mutations', async t => {
+  const { paths, config, searchDb, workflowDb } = makeTempEnv(t);
+  writeProfileMarkdown(paths, '- 初始常驻画像');
+
+  const c1 = await commitSaveCard({
+    paths, searchDb, workflowDb,
+    payload: { scope: 'global', type: 'user', title: '卡1', body: '正文1', source: 'auto' },
+  });
+  const c2 = await commitSaveCard({
+    paths, searchDb, workflowDb,
+    payload: { scope: 'global', type: 'user', title: '卡2', body: '正文2', source: 'auto' },
+  });
+  const h1 = c1.card.content_hash;
+  const h2 = c2.card.content_hash;
+
+  // Race 1: Flip 2a -> 2b DURING async embedder.embedPassage()
+  const raceEmbedder = {
+    isReady: () => true,
+    modelSignature: 'fake:q8',
+    embedPassage: async () => {
+      saveConfigPatch(paths.configPath, { writeMode: '2b' });
+      return new Float32Array([1, 0, 0, 0]);
+    },
+  };
+  const planLlm = {
+    invokeJson: async () => ({
+      json: {
+        merges: [{ keep_id: c1.card.id, retire_ids: [c2.card.id], merged_title: '合并卡1', merged_body: '合并后的正文', reason: 'dup' }],
+        supersedes: [],
+        date_updates: [],
+        profile_markdown: '- 不应覆写的画像',
+      },
+      model: 'mock', transport: 'mock',
+    }),
+  };
+  const res2bRace = await runDreaming({ paths, config, searchDb, workflowDb, embedder: raceEmbedder, llmClient: planLlm, manual: true });
+  assert.equal(res2bRace.summary.mergesCount, 0);
+  assert.equal(res2bRace.summary.profileUpdated, false);
+  assert.equal(getCardById(searchDb, c1.card.id).content_hash, h1);
+  assert.equal(getCardById(searchDb, c2.card.id).status, 'active');
+  assert.equal(getCardById(searchDb, c2.card.id).content_hash, h2);
+  assert.equal(readProfileMarkdown(paths), '- 初始常驻画像');
+
+  // Race 2: Disable plugin (enabled=false while keeping 2a) DURING LLM inference
+  const cfg2a = saveConfigPatch(paths.configPath, { enabled: true, writeMode: '2a' });
+  const disableDuringInferLlm = {
+    invokeJson: async () => {
+      saveConfigPatch(paths.configPath, { enabled: false, writeMode: '2a' });
+      return {
+        json: {
+          merges: [{ keep_id: c1.card.id, retire_ids: [c2.card.id], merged_title: '禁用后合并', merged_body: '绝不能写入', reason: 'dup' }],
+          supersedes: [],
+          date_updates: [],
+          profile_markdown: '- 禁用后绝不能写入的画像',
+        },
+        model: 'mock', transport: 'mock',
+      };
+    },
+  };
+  const resDisabled = await runDreaming({ paths, config: cfg2a, searchDb, workflowDb, embedder: null, llmClient: disableDuringInferLlm, manual: true });
+  assert.equal(resDisabled.summary.abortedDisabled, true);
+  assert.equal(resDisabled.summary.mergesCount, 0);
+  assert.equal(resDisabled.summary.profileUpdated, false);
+  assert.equal(getCardById(searchDb, c1.card.id).content_hash, h1);
+  assert.equal(getCardById(searchDb, c2.card.id).status, 'active');
+  assert.equal(readProfileMarkdown(paths), '- 初始常驻画像');
+});
+
+test('Round-2 B7 & NB1: UI requires hashes on mutations, protects conflicted original card on approval, and blocks expired un-reclaimed leases', async t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fy1-b7-'));
+  const paths = layoutPaths(dir);
+  ensureDataLayout(paths);
+  atomicWriteJson(paths.configPath, { embedding: { enabled: false }, llm: { provider: 'off' } });
+  const sidecar = await startMemorySidecar({ standalonePort: 0, dataDirOverride: dir });
+  t.after(async () => {
+    await sidecar.shutdown();
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  const post = async (route, body) => {
+    const res = await fetch(`http://127.0.0.1:${sidecar.uiPort}${route}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+    return { status: res.status, json: await res.json() };
+  };
+
+  // Create original explicit card + conflicting auto pending_review candidate
+  const origRes = await post('/api/card/save', {
+    scope: 'global', type: 'user', title: '原卡', body: '原卡内容',
+  });
+  assert.equal(origRes.status, 200);
+  const origCard = origRes.json.card;
+
+  // Missing expectedContentHash on update/status/delete MUST be rejected
+  assert.equal((await post('/api/card/save', { id: origCard.id, scope: 'global', type: 'user', title: '无锁改写', body: 'x' })).status, 500);
+  assert.equal((await post('/api/card/status', { id: origCard.id, nextStatus: 'archived' })).status, 500);
+  assert.equal((await post('/api/card/delete', { id: origCard.id })).status, 500);
+
+  // Create pending conflict candidate referencing origCard
+  const cand = await commitSaveCard({
+    paths, searchDb: sidecar.searchDb, workflowDb: sidecar.workflowDb,
+    payload: {
+      scope: 'global', type: 'user', title: '冲突候选', body: '提炼出的冲突版本',
+      source: 'auto', status: 'pending_review', conflict_with: origCard.id,
+    },
+  });
+
+  // Concurrently modify origCard in another window
+  const modOrig = await post('/api/card/save', {
+    id: origCard.id, expectedContentHash: origCard.content_hash,
+    scope: 'global', type: 'user', title: '原卡已被另一窗口更新', body: '最新手动内容',
+  });
+  assert.equal(modOrig.status, 200);
+  const latestOrigHash = modOrig.json.card.content_hash;
+
+  // Approving candidate WITHOUT expectedConflictContentHash OR WITH stale origCard hash MUST fail cleanly with zero partial mutation!
+  const noConflictHash = await post('/api/card/status', {
+    id: cand.card.id, expectedContentHash: cand.card.content_hash, nextStatus: 'active', promoteToManual: true,
+  });
+  assert.equal(noConflictHash.status, 500);
+  assert.match(noConflictHash.json.error, /Conflict/i);
+
+  const staleConflictHash = await post('/api/card/status', {
+    id: cand.card.id, expectedContentHash: cand.card.content_hash,
+    expectedConflictContentHash: origCard.content_hash,
+    nextStatus: 'active', promoteToManual: true,
+  });
+  assert.equal(staleConflictHash.status, 500);
+  assert.match(staleConflictHash.json.error, /Conflict/i);
+
+  // Verify ZERO partial state change on either card!
+  assert.equal(getCardById(sidecar.searchDb, cand.card.id).status, 'pending_review');
+  assert.equal(getCardById(sidecar.searchDb, origCard.id).status, 'active');
+
+  // Approving with BOTH fresh hashes succeeds cleanly
+  const okApprove = await post('/api/card/status', {
+    id: cand.card.id, expectedContentHash: cand.card.content_hash,
+    expectedConflictContentHash: latestOrigHash,
+    nextStatus: 'active', promoteToManual: true,
+  });
+  assert.equal(okApprove.status, 200);
+  assert.equal(getCardById(sidecar.searchDb, cand.card.id).status, 'active');
+  assert.equal(getCardById(sidecar.searchDb, origCard.id).status, 'superseded');
+
+  // NB1: Expired lease even BEFORE another worker reclaims must fail renew, assert, and commit!
+  enqueueExtractionJob(sidecar.workflowDb, { conversationId: 'conv-exp', transcriptPath: path.join(dir, 'none.jsonl'), targetStep: 1 });
+  const jobExp = claimNextExtractionJob(sidecar.workflowDb, { workerId: 'w-exp' });
+  sidecar.workflowDb.prepare("UPDATE extraction_queue SET lease_until = 1 WHERE conversation_id = 'conv-exp'").run();
+  assert.equal(renewExtractionLease(sidecar.workflowDb, 'conv-exp', jobExp.lease_token), false);
+  assert.throws(() => assertExtractionLease(sidecar.workflowDb, 'conv-exp', jobExp.lease_token), err => err.code === 'ELEASELOST');
+  assert.equal(markExtractionCommitted(sidecar.workflowDb, 'conv-exp', 1, 1, { leaseToken: jobExp.lease_token }).committed, false);
+});

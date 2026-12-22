@@ -1,0 +1,16 @@
+{
+  "name": "fy1-memory",
+  "displayName": "Fy1 Memory",
+  "version": "0.1.0",
+  "description": "Local-first cross-session memory for Antigravity 2.0: human-readable Markdown cards, SQLite FTS5 + local Qwen3-Embedding-0.6B ONNX hybrid recall, Mode 2A/2B automatic extraction & Dreaming consolidation, and native side-pane Web UI.",
+  "logo": "assets/logo.svg",
+  "author": {
+    "name": "Fy1ng",
+    "url": "https://github.com/Fy1ng"
+  },
+  "suggestedPrompts": [
+    "检查 Fy1 Memory 的运行状态、本地向量模型与记忆库统计",
+    "检索关于当前项目的历史决策与踩坑记忆",
+    "手动触发一次 Fy1 Memory Dreaming 整理或重建索引"
+  ]
+}

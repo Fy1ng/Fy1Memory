@@ -1,0 +1,19 @@
+{
+  "name": "fy1-memory",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Local-first Antigravity 2.0 cross-session memory plugin: Markdown SSOT, SQLite FTS5 + Qwen3-Embedding-0.6B ONNX hybrid recall, Mode 2A/2B extraction & Dreaming via Antigravity quota, and native Sidecar Web UI.",
+  "engines": {
+    "node": ">=22.18.0"
+  },
+  "scripts": {
+    "test": "node --no-warnings --test test/*.test.mjs",
+    "install-plugin": "node scripts/install.mjs",
+    "cli": "node --no-warnings scripts/cli.mjs"
+  },
+  "dependencies": {
+    "@huggingface/transformers": "4.3.2",
+    "undici": "^7.16.0"
+  }
+}
