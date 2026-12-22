@@ -26,13 +26,22 @@ const COPY_ITEMS = [
   'sidecars',
 ];
 
-function copyRecursive(src, dst) {
+function syncRecursive(src, dst) {
   const st = fs.statSync(src);
   if (st.isDirectory()) {
     fs.mkdirSync(dst, { recursive: true });
-    for (const ent of fs.readdirSync(src, { withFileTypes: true })) {
-      if (ent.name === '.git' || ent.name === 'node_modules') continue;
-      copyRecursive(path.join(src, ent.name), path.join(dst, ent.name));
+    const srcEntries = fs.readdirSync(src, { withFileTypes: true })
+      .filter(ent => ent.name !== '.git' && ent.name !== 'node_modules');
+    const keepNames = new Set(srcEntries.map(e => e.name));
+    for (const ent of srcEntries) {
+      syncRecursive(path.join(src, ent.name), path.join(dst, ent.name));
+    }
+    // Best-effort prune removed files/subdirs without rmdir-ing active CWD folders
+    for (const existing of fs.readdirSync(dst, { withFileTypes: true })) {
+      if (keepNames.has(existing.name)) continue;
+      try {
+        fs.rmSync(path.join(dst, existing.name), { recursive: true, force: true });
+      } catch {}
     }
   } else {
     fs.mkdirSync(path.dirname(dst), { recursive: true });
@@ -42,15 +51,12 @@ function copyRecursive(src, dst) {
 
 fs.mkdirSync(targetRoot, { recursive: true });
 
-// Remove old code subdirectories cleanly (preserve node_modules junction if present)
+// Sync code files in-place so Windows never fails EBUSY when sidecar CWD is active
 for (const item of COPY_ITEMS) {
   const src = path.join(repoRoot, item);
   const dst = path.join(targetRoot, item);
   if (!fs.existsSync(src)) continue;
-  if (fs.existsSync(dst)) {
-    fs.rmSync(dst, { recursive: true, force: true });
-  }
-  copyRecursive(src, dst);
+  syncRecursive(src, dst);
 }
 
 // Link node_modules via Windows Junction (or symlink on Unix) to reuse installed ONNX binaries without duplicating 300MB
