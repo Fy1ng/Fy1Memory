@@ -70,6 +70,19 @@ test('Regression #1: Rendered UI scripts compile cleanly and UI POST endpoints e
   assert.doesNotThrow(() => new Function(clientJs));
   assert.match(clientJs, /isUserEditing/);
   assert.match(clientJs, /expectedContentHash/);
+  assert.match(clientJs, /syncThemeScheme/);
+
+  // Theme token isolation: NEVER declare unprefixed host tokens (--muted, --accent, --border, --radius) on :root
+  const fullHtml = renderMemoryUiHtml({ mode: 'full', version: '0.1.0' });
+  const styleMatch = /<style>([\s\S]*?)<\/style>/i.exec(fullHtml);
+  assert.ok(styleMatch);
+  const css = styleMatch[1];
+  for (const forbidden of [/--muted\s*:/, /--accent\s*:/, /--border\s*:/, /--radius\s*:/]) {
+    assert.doesNotMatch(css, forbidden, `CSS must not shadow host token ${forbidden}`);
+  }
+  assert.match(css, /--fm-muted:\s*var\(--muted-foreground/);
+  assert.match(css, /--fm-primary-fg:\s*var\(--primary-foreground/);
+  assert.match(css, /:root\[data-theme="dark"\]/);
 
   // Verify standalone Sidecar UI POST endpoints enforce expectedContentHash
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fy1-ui-http-'));

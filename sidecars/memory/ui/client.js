@@ -1,5 +1,50 @@
 (() => {
   const IS_FULL = Boolean(window.__FY1_MEMORY_FULL__);
+
+  // Sync light/dark polarity from host --background luminance (pushed onto :root by /preload.js)
+  function syncThemeScheme() {
+    try {
+      const hasHostBg = Boolean(
+        document.documentElement.style.getPropertyValue('--background').trim() ||
+        getComputedStyle(document.documentElement).getPropertyValue('--background').trim(),
+      );
+      let theme = 'light';
+      if (hasHostBg) {
+        const probe = document.createElement('span');
+        probe.style.cssText = 'position:absolute;visibility:hidden;color:var(--background, #f7f7f8)';
+        document.documentElement.appendChild(probe);
+        const c = getComputedStyle(probe).color;
+        probe.remove();
+        const nums = (c.match(/[\d.]+/g) || []).map(Number);
+        if (nums.length >= 3) {
+          const scale = c.startsWith('color(') ? 1 : 255;
+          const [r, g, b] = nums.slice(0, 3).map(v => v / scale);
+          const lum = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+          theme = lum < 0.5 ? 'dark' : 'light';
+        }
+      } else if (typeof window.matchMedia === 'function' && window.matchMedia('(prefers-color-scheme: dark)').matches) {
+        theme = 'dark';
+      }
+      if (document.documentElement.dataset.theme !== theme) {
+        document.documentElement.dataset.theme = theme;
+      }
+    } catch {}
+  }
+
+  syncThemeScheme();
+  if (typeof MutationObserver === 'function') {
+    new MutationObserver(syncThemeScheme).observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ['style'],
+    });
+  }
+  if (typeof window.matchMedia === 'function') {
+    const mq = window.matchMedia('(prefers-color-scheme: dark)');
+    if (mq && typeof mq.addEventListener === 'function') {
+      mq.addEventListener('change', syncThemeScheme);
+    }
+  }
+
   const state = {
     tab: IS_FULL ? 'library' : 'session',
     snapshot: null,
@@ -524,7 +569,7 @@
         '<div class="card-title">近期 Dreaming 历史</div>' +
         (runs.length === 0
           ? '<div class="empty">尚未运行过 Dreaming.</div>'
-          : runs.map(r => '<div style="padding:8px 0;border-bottom:1px solid var(--border);"><div class="mono">' + esc(r.started_at) + ' | ' + esc(r.status) + '</div><div class="muted" style="font-size:11.5px;">' + esc(r.summary_json) + '</div></div>').join('')) +
+          : runs.map(r => '<div style="padding:8px 0;border-bottom:1px solid var(--fm-border);"><div class="mono">' + esc(r.started_at) + ' | ' + esc(r.status) + '</div><div class="muted" style="font-size:11.5px;">' + esc(r.summary_json) + '</div></div>').join('')) +
       '</div>';
 
     bindBannerActions(root);

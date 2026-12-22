@@ -54,7 +54,8 @@ for (const item of COPY_ITEMS) {
 }
 
 // Link node_modules via Windows Junction (or symlink on Unix) to reuse installed ONNX binaries without duplicating 300MB
-const srcNm = path.join(repoRoot, 'node_modules');
+const rawNm = path.join(repoRoot, 'node_modules');
+const srcNm = fs.existsSync(rawNm) ? fs.realpathSync(rawNm) : rawNm;
 const dstNm = path.join(targetRoot, 'node_modules');
 if (fs.existsSync(srcNm)) {
   if (fs.existsSync(dstNm)) {
