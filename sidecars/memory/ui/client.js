@@ -72,6 +72,7 @@
     workspaceUris: [],
     conversationId: (window.sidecar && window.sidecar.conversationId) || '',
     filters: { scope: 'all', status: 'active', type: 'all', source: 'all', importance: 'all' },
+    sort: { by: 'updated_at', dir: 'desc' },
     searchQuery: '',
     searchResults: null,
     selectedIds: new Set(),
@@ -104,6 +105,50 @@
       pad(d.getMinutes()) + ':' +
       pad(d.getSeconds())
     );
+  }
+
+  function parseIsoMs(isoStr) {
+    const ms = Date.parse(String(isoStr || '').trim());
+    return Number.isFinite(ms) ? ms : 0;
+  }
+
+  function sortCards(list) {
+    const by = state.sort.by || 'updated_at';
+    const mul = state.sort.dir === 'asc' ? 1 : -1;
+    return [...list].sort((a, b) => {
+      let diff = 0;
+      if (by === 'updated_at') {
+        diff = (parseIsoMs(a.updated_at) - parseIsoMs(b.updated_at)) * mul;
+      } else if (by === 'created_at') {
+        diff = (parseIsoMs(a.created_at) - parseIsoMs(b.created_at)) * mul;
+      } else if (by === 'last_recalled_at') {
+        const ta = parseIsoMs(a.last_recalled_at);
+        const tb = parseIsoMs(b.last_recalled_at);
+        if (ta === 0 && tb !== 0) return 1;
+        if (tb === 0 && ta !== 0) return -1;
+        diff = (ta - tb) * mul;
+      } else if (by === 'importance') {
+        diff = (Number(a.importance || 0) - Number(b.importance || 0)) * mul;
+      } else if (by === 'recall_count') {
+        diff = (Number(a.recall_count || 0) - Number(b.recall_count || 0)) * mul;
+      } else if (by === 'title') {
+        diff = String(a.title || '').localeCompare(String(b.title || ''), 'zh-CN', { numeric: true }) * mul;
+      } else if (by === 'type') {
+        const la = TYPE_LABELS[a.type] || String(a.type || '');
+        const lb = TYPE_LABELS[b.type] || String(b.type || '');
+        diff = la.localeCompare(lb, 'zh-CN') * mul;
+      } else if (by === 'source') {
+        const la = SOURCE_LABELS[a.source] || String(a.source || '');
+        const lb = SOURCE_LABELS[b.source] || String(b.source || '');
+        diff = la.localeCompare(lb, 'zh-CN') * mul;
+      }
+      if (diff !== 0) return diff;
+      const updDiff = parseIsoMs(b.updated_at) - parseIsoMs(a.updated_at);
+      if (updDiff !== 0) return updDiff;
+      const crtDiff = parseIsoMs(b.created_at) - parseIsoMs(a.created_at);
+      if (crtDiff !== 0) return crtDiff;
+      return String(a.id || '').localeCompare(String(b.id || ''));
+    });
   }
 
   let toastTimer = null;
@@ -349,6 +394,18 @@
     const statusLabel = STATUS_LABELS[c.status] || c.status;
     const sourceLabel = SOURCE_LABELS[c.source] || c.source;
     const impNum = Number(c.importance || 3);
+    const recallNum = Number(c.recall_count || 0);
+    const showRecallBadge = recallNum > 0 || state.sort.by === 'recall_count' || state.sort.by === 'last_recalled_at';
+    const timeTooltip =
+      '首次添加: ' + formatDateTime(c.created_at) +
+      '\n最近修改: ' + formatDateTime(c.updated_at) +
+      (c.last_recalled_at ? ('\n最近召回: ' + formatDateTime(c.last_recalled_at)) : '');
+    let displayTimeText = formatDateTime(c.updated_at);
+    if (state.sort.by === 'created_at') {
+      displayTimeText = '添加 ' + formatDateTime(c.created_at);
+    } else if (state.sort.by === 'last_recalled_at') {
+      displayTimeText = c.last_recalled_at ? ('召回 ' + formatDateTime(c.last_recalled_at)) : '尚未召回';
+    }
     const checkboxHtml = selectable
       ? '<input type="checkbox" class="card-select-cb" data-select-id="' + esc(c.id) + '" aria-label="选择记忆卡片"' + (isSelected ? ' checked' : '') + ' />'
       : '';
@@ -360,7 +417,7 @@
             checkboxHtml +
             '<div class="card-title">' + esc(c.title) + '</div>' +
           '</div>' +
-          '<span class="muted mono" style="white-space:nowrap;flex:none;" title="' + esc(c.updated_at || '') + '">' + esc(formatDateTime(c.updated_at)) + '</span>' +
+          '<span class="muted mono" style="white-space:nowrap;flex:none;" title="' + esc(timeTooltip) + '">' + esc(displayTimeText) + '</span>' +
         '</div>' +
         '<div class="card-meta">' +
           '<span class="tag">' + esc(c.scope === 'project' ? ('项目:' + c.project_key) : '全局') + '</span>' +
@@ -368,6 +425,7 @@
           '<span class="tag ' + esc(c.source) + '">' + esc(sourceLabel) + '</span>' +
           '<span class="tag ' + esc(c.status) + '">' + esc(statusLabel) + '</span>' +
           '<span class="tag">重要度 ' + impNum + '</span>' +
+          (showRecallBadge ? '<span class="tag">召回 ' + recallNum + ' 次</span>' : '') +
           scoreBadge +
           tagsHtml +
         '</div>' +
@@ -650,7 +708,7 @@
     const curPk = snap.activeProject?.projectKey || '';
     const stats = snap.stats || { byStatus: {}, bySource: {} };
 
-    const cards = (snap.cards || []).filter(c => {
+    const filteredCards = (snap.cards || []).filter(c => {
       if (state.filters.status !== 'all' && c.status !== state.filters.status) return false;
       if (state.filters.type !== 'all' && c.type !== state.filters.type) return false;
       if (state.filters.source !== 'all' && c.source !== state.filters.source) return false;
@@ -660,6 +718,7 @@
       if (state.filters.importance === 'high' && Number(c.importance || 3) < 3) return false;
       return true;
     });
+    const cards = sortCards(filteredCards);
 
     const showingSearch = Array.isArray(state.searchResults);
     const visibleCards = showingSearch ? state.searchResults.map(r => r.card).filter(Boolean) : cards;
@@ -684,6 +743,17 @@
         '<select id="fType"><option value="all">全部分类</option><option value="user">个人偏好</option><option value="feedback">协作纠偏</option><option value="project">项目决策</option><option value="dead_end">排错踩坑</option><option value="reference">外部参考</option></select>' +
         '<select id="fSource"><option value="all">全部来源</option><option value="auto">自动提炼</option><option value="explicit">显式写入</option><option value="manual_ui">手动编辑</option></select>' +
         '<select id="fImportance"><option value="all">全部重要度</option><option value="low">低重要度 (1-2)</option><option value="high">中高重要度 (3-5)</option></select>' +
+        '<select id="fSortBy" aria-label="排序依据">' +
+          '<option value="updated_at">按修改时间</option>' +
+          '<option value="created_at">按首次添加时间</option>' +
+          '<option value="importance">按重要度</option>' +
+          '<option value="recall_count">按召回次数</option>' +
+          '<option value="last_recalled_at">按最近召回时间</option>' +
+          '<option value="title">按标题</option>' +
+          '<option value="type">按分类</option>' +
+          '<option value="source">按来源</option>' +
+        '</select>' +
+        '<button class="btn sm" id="fSortDirBtn" type="button" title="切换升序/降序">' + (state.sort.dir === 'asc' ? '↑ 升序' : '↓ 降序') + '</button>' +
       '</div>' +
       '<div id="batchBarSlot"></div>' +
       '<div id="cardListArea"></div>';
@@ -694,6 +764,7 @@
     root.querySelector('#fType').value = state.filters.type;
     root.querySelector('#fSource').value = state.filters.source;
     root.querySelector('#fImportance').value = state.filters.importance;
+    root.querySelector('#fSortBy').value = state.sort.by;
 
     ['fScope', 'fStatus', 'fType', 'fSource', 'fImportance'].forEach(id => {
       root.querySelector('#' + id).onchange = e => {
@@ -704,6 +775,24 @@
         renderMain();
       };
     });
+
+    const textSortKeys = new Set(['title', 'type', 'source']);
+    root.querySelector('#fSortBy').onchange = e => {
+      const nextBy = e.target.value;
+      const wasText = textSortKeys.has(state.sort.by);
+      const isText = textSortKeys.has(nextBy);
+      if (wasText !== isText) {
+        state.sort.dir = isText ? 'asc' : 'desc';
+      }
+      state.sort.by = nextBy;
+      state.lastSelectedId = '';
+      renderMain();
+    };
+    root.querySelector('#fSortDirBtn').onclick = () => {
+      state.sort.dir = state.sort.dir === 'asc' ? 'desc' : 'asc';
+      state.lastSelectedId = '';
+      renderMain();
+    };
 
     const doSearch = async () => {
       const q = root.querySelector('#libSearchInput').value.trim();
