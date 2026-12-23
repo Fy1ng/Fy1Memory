@@ -86,12 +86,24 @@ export async function handleHookPayload(rawInput, { env = process.env } = {}) {
   const [
     { loadConfig },
     { callSidecarIpc },
-    { canonicalDataRoot, ensureDataLayout, layoutPaths, recordProjectRoot, resolveWorkspaceFromEvent },
+    {
+      canonicalDataRoot,
+      ensureDataLayout,
+      isPluginAutomationEvent,
+      layoutPaths,
+      recordProjectRoot,
+      resolveWorkspaceFromEvent,
+    },
   ] = await Promise.all([
     import('../lib/config.mjs'),
     import('../lib/ipc.mjs'),
     import('../lib/paths.mjs'),
   ]);
+
+  // Skip hooks for internal plugin automation sessions (e.g. fy1-agy-retitle/worker-cwd)
+  if (isPluginAutomationEvent(event)) {
+    return { output: eventName === 'Stop' ? { decision: 'allow' } : {}, skipped: 'plugin_automation_cwd' };
+  }
 
   const dataDir = canonicalDataRoot(env);
   const basePaths = layoutPaths(dataDir);
@@ -220,8 +232,10 @@ export async function handleHookPayload(rawInput, { env = process.env } = {}) {
       return { output: { decision: 'allow' }, skipped: 'missing_transcript' };
     }
 
-    const { getTranscriptLatestDoneStep } = await import('../lib/transcript.mjs');
-    const targetStep = getTranscriptLatestDoneStep(transcriptPath);
+    const { inspectTranscriptForEnqueue } = await import('../lib/transcript.mjs');
+    const initialTailTurns = Number(config.extraction?.initialTailTurns ?? 6);
+    const inspected = inspectTranscriptForEnqueue(transcriptPath, { afterStepIndex: -1, initialTailTurns });
+    const targetStep = inspected.latestDoneStep;
     const jobPayload = {
       conversationId,
       transcriptPath,
@@ -248,7 +262,19 @@ export async function handleHookPayload(rawInput, { env = process.env } = {}) {
     let wfDb;
     try {
       wfDb = openWorkflowDb(paths.workflowDbPath, { busyTimeoutMs: 50 });
-      enqueueExtractionJob(wfDb, jobPayload);
+      const curRow = wfDb.prepare('SELECT last_committed_step FROM extraction_cursors WHERE conversation_id = ?').get(conversationId);
+      const afterStep = curRow ? Number(curRow.last_committed_step) : -1;
+      const deltaInspect = afterStep >= 0
+        ? inspectTranscriptForEnqueue(transcriptPath, { afterStepIndex: afterStep, initialTailTurns })
+        : inspected;
+      const minTurns = Math.max(1, Number(config.extraction?.minNewUserTurns ?? 3));
+      const idleFlushMs = Math.max(0, Number(config.extraction?.idleFlushSeconds ?? 180)) * 1000;
+      const deferMs = deltaInspect.unprocessedUserTurns >= minTurns ? 0 : idleFlushMs;
+      enqueueExtractionJob(wfDb, {
+        ...jobPayload,
+        deferMs,
+        seedCursorStep: afterStep < 0 ? deltaInspect.seedCursorStep : -1,
+      });
       return { output: { decision: 'allow' }, mode: 'fallback_enqueued' };
     } catch {
       return { output: { decision: 'allow' }, skipped: 'enqueue_error' };

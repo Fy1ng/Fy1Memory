@@ -45,14 +45,37 @@
     }
   }
 
+  const TYPE_LABELS = {
+    user: '个人偏好',
+    feedback: '协作纠偏',
+    project: '项目决策',
+    dead_end: '排错踩坑',
+    reference: '外部参考',
+  };
+
+  const STATUS_LABELS = {
+    active: '生效中',
+    pending_review: '待确认',
+    superseded: '已取代',
+    archived: '已归档',
+  };
+
+  const SOURCE_LABELS = {
+    explicit: '显式写入',
+    manual_ui: '手动编辑',
+    auto: '自动提炼',
+  };
+
   const state = {
     tab: IS_FULL ? 'library' : 'session',
     snapshot: null,
     workspaceUris: [],
     conversationId: (window.sidecar && window.sidecar.conversationId) || '',
-    filters: { scope: 'all', status: 'active', type: 'all', source: 'all' },
+    filters: { scope: 'all', status: 'active', type: 'all', source: 'all', importance: 'all' },
     searchQuery: '',
     searchResults: null,
+    selectedIds: new Set(),
+    lastSelectedId: '',
     editingCard: null,
     busy: false,
   };
@@ -81,9 +104,25 @@
     const modal = document.getElementById('editModal');
     if (modal && modal.classList.contains('open')) return true;
     if (state.tab === 'profile' || state.tab === 'settings') return true;
+    if (state.selectedIds.size > 0) return true;
     const ae = document.activeElement;
     if (ae && ['INPUT', 'TEXTAREA', 'SELECT'].includes(ae.tagName)) return true;
     return false;
+  }
+
+  function clearSelection() {
+    state.selectedIds.clear();
+    state.lastSelectedId = '';
+  }
+
+  function pruneSelectionToSnapshot() {
+    const existingIds = new Set((state.snapshot?.cards || []).map(c => c.id));
+    for (const id of [...state.selectedIds]) {
+      if (!existingIds.has(id)) state.selectedIds.delete(id);
+    }
+    if (state.lastSelectedId && !existingIds.has(state.lastSelectedId)) {
+      state.lastSelectedId = '';
+    }
   }
 
   async function apiPost(endpoint, payload = {}) {
@@ -110,6 +149,7 @@
       });
       if (isAutoRefresh && isUserEditing()) return;
       state.snapshot = data;
+      pruneSelectionToSnapshot();
       renderTopbar();
       renderTabs();
       renderMain();
@@ -207,6 +247,7 @@
     }).join('');
     bar.querySelectorAll('.tab').forEach(btn => {
       btn.onclick = () => {
+        if (state.tab !== btn.dataset.tab) clearSelection();
         state.tab = btn.dataset.tab;
         renderTabs();
         renderMain();
@@ -249,17 +290,31 @@
     }
     actions.push('<button class="btn sm" data-act="edit" data-id="' + esc(c.id) + '"' + hashAttr + '>编辑</button>');
 
+    const selectable = Boolean(opts.selectable);
+    const isSelected = selectable && state.selectedIds.has(c.id);
+    const typeLabel = TYPE_LABELS[c.type] || c.type;
+    const statusLabel = STATUS_LABELS[c.status] || c.status;
+    const sourceLabel = SOURCE_LABELS[c.source] || c.source;
+    const impNum = Number(c.importance || 3);
+    const checkboxHtml = selectable
+      ? '<input type="checkbox" class="card-select-cb" data-select-id="' + esc(c.id) + '" aria-label="选择记忆卡片"' + (isSelected ? ' checked' : '') + ' />'
+      : '';
+
     return (
-      '<div class="card' + (c.conflict_with ? ' conflict' : '') + '">' +
+      '<div class="card' + (c.conflict_with ? ' conflict' : '') + (isSelected ? ' selected' : '') + '" data-card-id="' + esc(c.id) + '">' +
         '<div class="card-head">' +
-          '<div class="card-title">' + esc(c.title) + '</div>' +
+          '<div class="card-head-left">' +
+            checkboxHtml +
+            '<div class="card-title">' + esc(c.title) + '</div>' +
+          '</div>' +
           '<span class="muted mono">' + esc(String(c.updated_at || '').slice(0, 10)) + '</span>' +
         '</div>' +
         '<div class="card-meta">' +
           '<span class="tag">' + esc(c.scope === 'project' ? ('项目:' + c.project_key) : '全局') + '</span>' +
-          '<span class="tag">' + esc(c.type) + '</span>' +
-          '<span class="tag ' + esc(c.source) + '">' + (c.source === 'auto' ? '自动提炼' : '手动/显式') + '</span>' +
-          '<span class="tag ' + esc(c.status) + '">' + esc(c.status) + '</span>' +
+          '<span class="tag">' + esc(typeLabel) + '</span>' +
+          '<span class="tag ' + esc(c.source) + '">' + esc(sourceLabel) + '</span>' +
+          '<span class="tag ' + esc(c.status) + '">' + esc(statusLabel) + '</span>' +
+          '<span class="tag">重要度 ' + impNum + '</span>' +
           scoreBadge +
           tagsHtml +
         '</div>' +
@@ -269,6 +324,204 @@
         '<div class="card-actions">' + actions.join('') + '</div>' +
       '</div>'
     );
+  }
+
+  function renderBatchBarHtml(visibleCards) {
+    if (!visibleCards || visibleCards.length === 0) return '';
+    const selectedCards = visibleCards.filter(c => state.selectedIds.has(c.id));
+    const selCount = selectedCards.length;
+    const totalCount = visibleCards.length;
+    const allChecked = selCount > 0 && selCount === totalCount;
+    const canApprove = selectedCards.some(c => c.status === 'pending_review');
+    const canArchive = selectedCards.some(c => c.status === 'active' || c.status === 'pending_review');
+    const canRestore = selectedCards.some(c => c.status === 'archived' || c.status === 'superseded');
+
+    const actionBtns = [];
+    if (canApprove) {
+      actionBtns.push('<button class="btn sm ok" id="batchApproveBtn">批量采纳 (' + selectedCards.filter(c => c.status === 'pending_review').length + ')</button>');
+    }
+    if (canArchive) {
+      actionBtns.push('<button class="btn sm" id="batchArchiveBtn">批量归档 (' + selectedCards.filter(c => c.status === 'active' || c.status === 'pending_review').length + ')</button>');
+    }
+    if (canRestore) {
+      actionBtns.push('<button class="btn sm ok" id="batchRestoreBtn">批量还原 (' + selectedCards.filter(c => c.status === 'archived' || c.status === 'superseded').length + ')</button>');
+    }
+    actionBtns.push('<button class="btn sm danger" id="batchDeleteBtn"' + (selCount === 0 ? ' disabled' : '') + '>批量删除' + (selCount > 0 ? (' (' + selCount + ')') : '') + '</button>');
+
+    return (
+      '<div class="batch-bar' + (selCount > 0 ? ' has-selection' : '') + '" id="batchBar">' +
+        '<div class="batch-group">' +
+          '<label class="batch-master" title="点击全选或取消全选当前列表">' +
+            '<input type="checkbox" id="batchMasterCb"' + (allChecked ? ' checked' : '') + ' />' +
+            '<span>全选</span>' +
+          '</label>' +
+          '<button class="btn sm" id="batchInvertBtn">反选</button>' +
+          '<button class="btn sm" id="batchClearBtn"' + (selCount === 0 ? ' disabled' : '') + '>取消选择</button>' +
+          '<span class="batch-count">已选 ' + selCount + ' / ' + totalCount + ' 项</span>' +
+        '</div>' +
+        '<div class="batch-group">' + actionBtns.join('') + '</div>' +
+      '</div>'
+    );
+  }
+
+  function bindSelectionAndBatch(container, listEl, visibleCards) {
+    const visibleIds = visibleCards.map(c => c.id);
+    const byId = new Map(visibleCards.map(c => [c.id, c]));
+
+    const syncSelectionUi = () => {
+      const slot = container.querySelector('#batchBarSlot');
+      if (slot) {
+        slot.innerHTML = renderBatchBarHtml(visibleCards);
+        bindBarControls();
+      }
+      listEl.querySelectorAll('.card-select-cb').forEach(cb => {
+        const id = cb.dataset.selectId;
+        const checked = state.selectedIds.has(id);
+        cb.checked = checked;
+        const cardEl = cb.closest('.card');
+        if (cardEl) cardEl.classList.toggle('selected', checked);
+      });
+    };
+
+    const runBatchStatus = async (targetCards, nextStatus, { promoteToManual = false, label = '处理' } = {}) => {
+      if (!targetCards.length || state.busy) return;
+      state.busy = true;
+      try {
+        const allCards = state.snapshot?.cards || [];
+        const items = targetCards.map(c => {
+          const item = { id: c.id, expectedContentHash: c.content_hash || '' };
+          if (promoteToManual && c.conflict_with) {
+            const target = allCards.find(x => x.id === c.conflict_with);
+            if (target) item.expectedConflictContentHash = target.content_hash || '';
+            else item.allowMissingConflictTarget = true;
+          }
+          return item;
+        });
+        const res = await apiPost('/api/cards/batch-status', {
+          items,
+          nextStatus,
+          promoteToManual,
+          reason: 'UI batch ' + nextStatus,
+        });
+        const okCount = (res.succeeded || []).length;
+        const failCount = (res.failed || []).length;
+        for (const id of (res.succeeded || [])) state.selectedIds.delete(id);
+        showToast(failCount > 0 ? ('已' + label + ' ' + okCount + ' 项, 跳过 ' + failCount + ' 项') : ('已' + label + ' ' + okCount + ' 项'));
+        await loadSnapshot();
+      } catch (err) {
+        showToast('批量' + label + '失败: ' + err.message);
+      } finally {
+        state.busy = false;
+      }
+    };
+
+    const runBatchDelete = async targetCards => {
+      if (!targetCards.length || state.busy) return;
+      if (!confirm('确认彻底删除选中的 ' + targetCards.length + ' 张记忆卡片? 此操作不可撤销.')) return;
+      state.busy = true;
+      try {
+        const items = targetCards.map(c => ({ id: c.id, expectedContentHash: c.content_hash || '' }));
+        const res = await apiPost('/api/cards/batch-delete', { items });
+        const okCount = (res.succeeded || []).length;
+        const failCount = (res.failed || []).length;
+        for (const id of (res.succeeded || [])) state.selectedIds.delete(id);
+        showToast(failCount > 0 ? ('已永久删除 ' + okCount + ' 项, 跳过 ' + failCount + ' 项') : ('已永久删除 ' + okCount + ' 项'));
+        await loadSnapshot();
+      } catch (err) {
+        showToast('批量删除失败: ' + err.message);
+      } finally {
+        state.busy = false;
+      }
+    };
+
+    const bindBarControls = () => {
+      const bar = container.querySelector('#batchBar');
+      if (!bar) return;
+      const selectedCards = visibleCards.filter(c => state.selectedIds.has(c.id));
+      const masterCb = bar.querySelector('#batchMasterCb');
+      if (masterCb) {
+        masterCb.indeterminate = selectedCards.length > 0 && selectedCards.length < visibleCards.length;
+        masterCb.onchange = () => {
+          const allCurrentlySelected = selectedCards.length === visibleCards.length && visibleCards.length > 0;
+          if (!allCurrentlySelected) {
+            for (const id of visibleIds) state.selectedIds.add(id);
+          } else {
+            for (const id of visibleIds) state.selectedIds.delete(id);
+          }
+          syncSelectionUi();
+        };
+      }
+      const invertBtn = bar.querySelector('#batchInvertBtn');
+      if (invertBtn) {
+        invertBtn.onclick = () => {
+          for (const id of visibleIds) {
+            if (state.selectedIds.has(id)) state.selectedIds.delete(id);
+            else state.selectedIds.add(id);
+          }
+          syncSelectionUi();
+        };
+      }
+      const clearBtn = bar.querySelector('#batchClearBtn');
+      if (clearBtn) {
+        clearBtn.onclick = () => {
+          for (const id of visibleIds) state.selectedIds.delete(id);
+          state.lastSelectedId = '';
+          syncSelectionUi();
+        };
+      }
+      const approveBtn = bar.querySelector('#batchApproveBtn');
+      if (approveBtn) {
+        approveBtn.onclick = () => runBatchStatus(
+          selectedCards.filter(c => c.status === 'pending_review'),
+          'active',
+          { promoteToManual: true, label: '采纳' },
+        );
+      }
+      const archiveBtn = bar.querySelector('#batchArchiveBtn');
+      if (archiveBtn) {
+        archiveBtn.onclick = () => runBatchStatus(
+          selectedCards.filter(c => c.status === 'active' || c.status === 'pending_review'),
+          'archived',
+          { label: '归档' },
+        );
+      }
+      const restoreBtn = bar.querySelector('#batchRestoreBtn');
+      if (restoreBtn) {
+        restoreBtn.onclick = () => runBatchStatus(
+          selectedCards.filter(c => c.status === 'archived' || c.status === 'superseded'),
+          'active',
+          { label: '还原' },
+        );
+      }
+      const deleteBtn = bar.querySelector('#batchDeleteBtn');
+      if (deleteBtn) {
+        deleteBtn.onclick = () => runBatchDelete(selectedCards);
+      }
+    };
+
+    listEl.querySelectorAll('.card-select-cb').forEach(cb => {
+      cb.onclick = e => {
+        const id = cb.dataset.selectId;
+        if (!id || !byId.has(id)) return;
+        const shouldCheck = cb.checked;
+        if (e.shiftKey && state.lastSelectedId && visibleIds.includes(state.lastSelectedId)) {
+          const a = visibleIds.indexOf(state.lastSelectedId);
+          const b = visibleIds.indexOf(id);
+          const [start, end] = a <= b ? [a, b] : [b, a];
+          for (let i = start; i <= end; i++) {
+            if (shouldCheck) state.selectedIds.add(visibleIds[i]);
+            else state.selectedIds.delete(visibleIds[i]);
+          }
+        } else {
+          if (shouldCheck) state.selectedIds.add(id);
+          else state.selectedIds.delete(id);
+        }
+        state.lastSelectedId = id;
+        syncSelectionUi();
+      };
+    });
+
+    syncSelectionUi();
   }
 
   function bindCardActions(root) {
@@ -336,10 +589,13 @@
       if (state.filters.source !== 'all' && c.source !== state.filters.source) return false;
       if (state.filters.scope === 'global' && c.scope !== 'global') return false;
       if (state.filters.scope === 'project' && (c.scope !== 'project' || (curPk && c.project_key !== curPk))) return false;
+      if (state.filters.importance === 'low' && Number(c.importance || 3) > 2) return false;
+      if (state.filters.importance === 'high' && Number(c.importance || 3) < 3) return false;
       return true;
     });
 
     const showingSearch = Array.isArray(state.searchResults);
+    const visibleCards = showingSearch ? state.searchResults.map(r => r.card).filter(Boolean) : cards;
 
     root.innerHTML =
       renderConfigErrorBanner() +
@@ -358,9 +614,11 @@
       '<div class="toolbar">' +
         '<select id="fScope"><option value="all">全部范围</option><option value="global">仅全局</option><option value="project">仅当前项目</option></select>' +
         '<select id="fStatus"><option value="active">生效中</option><option value="pending_review">待确认</option><option value="superseded">已取代</option><option value="archived">已归档</option><option value="all">全部状态</option></select>' +
-        '<select id="fType"><option value="all">全部分类</option><option value="user">user</option><option value="feedback">feedback</option><option value="project">project</option><option value="dead_end">dead_end</option><option value="reference">reference</option></select>' +
-        '<select id="fSource"><option value="all">全部来源</option><option value="explicit">显式写入</option><option value="manual_ui">手动编辑</option><option value="auto">自动提炼</option></select>' +
+        '<select id="fType"><option value="all">全部分类</option><option value="user">个人偏好</option><option value="feedback">协作纠偏</option><option value="project">项目决策</option><option value="dead_end">排错踩坑</option><option value="reference">外部参考</option></select>' +
+        '<select id="fSource"><option value="all">全部来源</option><option value="auto">自动提炼</option><option value="explicit">显式写入</option><option value="manual_ui">手动编辑</option></select>' +
+        '<select id="fImportance"><option value="all">全部重要度</option><option value="low">低重要度 (1-2)</option><option value="high">中高重要度 (3-5)</option></select>' +
       '</div>' +
+      '<div id="batchBarSlot"></div>' +
       '<div id="cardListArea"></div>';
 
     bindBannerActions(root);
@@ -368,12 +626,14 @@
     root.querySelector('#fStatus').value = state.filters.status;
     root.querySelector('#fType').value = state.filters.type;
     root.querySelector('#fSource').value = state.filters.source;
+    root.querySelector('#fImportance').value = state.filters.importance;
 
-    ['fScope', 'fStatus', 'fType', 'fSource'].forEach(id => {
+    ['fScope', 'fStatus', 'fType', 'fSource', 'fImportance'].forEach(id => {
       root.querySelector('#' + id).onchange = e => {
-        const map = { fScope: 'scope', fStatus: 'status', fType: 'type', fSource: 'source' };
+        const map = { fScope: 'scope', fStatus: 'status', fType: 'type', fSource: 'source', fImportance: 'importance' };
         state.filters[map[id]] = e.target.value;
         state.searchResults = null;
+        clearSelection();
         renderMain();
       };
     });
@@ -381,6 +641,7 @@
     const doSearch = async () => {
       const q = root.querySelector('#libSearchInput').value.trim();
       state.searchQuery = q;
+      clearSelection();
       if (!q) {
         state.searchResults = null;
         return renderMain();
@@ -405,7 +666,7 @@
     root.querySelector('#libSearchBtn').onclick = doSearch;
     root.querySelector('#libSearchInput').onkeydown = e => { if (e.key === 'Enter') doSearch(); };
     const clr = root.querySelector('#libClearSearchBtn');
-    if (clr) clr.onclick = () => { state.searchQuery = ''; state.searchResults = null; renderMain(); };
+    if (clr) clr.onclick = () => { state.searchQuery = ''; state.searchResults = null; clearSelection(); renderMain(); };
     root.querySelector('#newCardBtn').onclick = () => openEditModal(null);
 
     const listEl = root.querySelector('#cardListArea');
@@ -413,14 +674,15 @@
       if (state.searchResults.length === 0) {
         listEl.innerHTML = '<div class="empty">未命中超过静默门槛的记忆 (零噪音放行).</div>';
       } else {
-        listEl.innerHTML = state.searchResults.map(r => renderCardItem(r.card, { score: r.score, channel: r.channel })).join('');
+        listEl.innerHTML = state.searchResults.map(r => renderCardItem(r.card, { score: r.score, channel: r.channel, selectable: true })).join('');
       }
     } else if (cards.length === 0) {
       listEl.innerHTML = '<div class="empty">当前筛选条件下暂无记忆卡片.</div>';
     } else {
-      listEl.innerHTML = cards.map(c => renderCardItem(c)).join('');
+      listEl.innerHTML = cards.map(c => renderCardItem(c, { selectable: true })).join('');
     }
     bindCardActions(listEl);
+    bindSelectionAndBatch(root, listEl, visibleCards);
   }
 
   function renderSessionView(root) {
@@ -454,11 +716,16 @@
     const pending = (snap.cards || []).filter(c => c.status === 'pending_review');
     root.innerHTML =
       renderConfigErrorBanner() +
-      (pending.length === 0
-        ? '<div class="empty">暂无冲突待确认记忆 (全自动模式下仅与手动记忆冲突的条目会进入此处).</div>'
-        : pending.map(c => renderCardItem(c)).join(''));
+      '<div id="batchBarSlot"></div>' +
+      '<div id="pendingListArea">' +
+        (pending.length === 0
+          ? '<div class="empty">暂无冲突待确认记忆 (全自动模式下仅与手动记忆冲突的条目会进入此处).</div>'
+          : pending.map(c => renderCardItem(c, { selectable: true })).join('')) +
+      '</div>';
     bindBannerActions(root);
-    bindCardActions(root);
+    const listEl = root.querySelector('#pendingListArea');
+    bindCardActions(listEl);
+    bindSelectionAndBatch(root, listEl, pending);
   }
 
   function renderCompactSearchView(root) {
@@ -609,6 +876,9 @@
           '<label class="check-row"><input type="checkbox" id="sEnabled"' + (cfg.enabled !== false ? ' checked' : '') + ' /> 启用记忆插件总开关</label>' +
           '<label class="check-row"><input type="checkbox" id="sDreamEnabled"' + (dream.enabled !== false ? ' checked' : '') + ' /> 启用低频自动 Dreaming 整理</label>' +
         '</div>' +
+        '<div style="margin-top:2px;">' +
+          '<label class="check-row"><input type="checkbox" id="sAllowAutoDeadEnd"' + (cfg.extraction?.allowAutoDeadEnd === true ? ' checked' : '') + ' /> 允许后台自动提炼「排错踩坑」类 (默认关闭, 仅保留对话里手动要求记住的大坑)</label>' +
+        '</div>' +
         '<div class="grid-2" style="margin-top:8px;">' +
           '<div class="form-row"><label>后台提炼后端</label>' +
             '<select id="sLlmProvider" style="width:100%;"><option value="agy">Antigravity 额度 (默认)</option><option value="openai">自定义 OpenAI 兼容 API</option><option value="off">关闭后台自动提炼</option></select>' +
@@ -622,10 +892,26 @@
           '</div>' +
         '</div>' +
         '<div class="grid-2">' +
+          '<div class="form-row"><label>提炼节流门槛 (累积轮次)</label>' +
+            '<select id="sMinTurns" style="width:100%;">' +
+              '<option value="3">每 3 轮或空闲 3 分钟 (推荐)</option>' +
+              '<option value="5">每 5 轮或空闲 3 分钟 (更省额度)</option>' +
+              '<option value="1">每 1 轮立即提炼 (不节流)</option>' +
+            '</select>' +
+          '</div>' +
+          '<div class="form-row"><label>Dreaming 自动记忆软上限</label>' +
+            '<select id="sMaxAutoCards" style="width:100%;">' +
+              '<option value="40">每范围约 40 条 (推荐)</option>' +
+              '<option value="25">每范围约 25 条 (极简)</option>' +
+              '<option value="60">每范围约 60 条 (宽松)</option>' +
+            '</select>' +
+          '</div>' +
+        '</div>' +
+        '<div class="grid-2">' +
           '<div class="form-row"><label>Antigravity 提炼模型</label>' +
             '<select id="sExtractModel" style="width:100%;">' +
-              '<option value="gemini-helium-low">Gemini Helium (Low) - 推荐</option>' +
-              '<option value="gemini-helium-medium">Gemini Helium (Medium)</option>' +
+              '<option value="gemini-helium-medium">Gemini Helium (Medium) - 推荐</option>' +
+              '<option value="gemini-helium-low">Gemini Helium (Low)</option>' +
               '<option value="gemini-4-neon-low">Gemini Neon (Low)</option>' +
               '<option value="gemini-4-neon-medium">Gemini Neon (Medium)</option>' +
               '<option value="gemini-4-hydrogen-low">Gemini Hydrogen (Low)</option>' +
@@ -660,7 +946,9 @@
     bindBannerActions(root);
     root.querySelector('#sLlmProvider').value = llm.provider || 'agy';
     root.querySelector('#sMinImportance').value = String(cfg.extraction?.minImportance ?? 3);
-    root.querySelector('#sExtractModel').value = agy.extractModel || 'gemini-helium-low';
+    root.querySelector('#sMinTurns').value = String(cfg.extraction?.minNewUserTurns ?? 3);
+    root.querySelector('#sMaxAutoCards').value = String(dream.maxActiveAutoCards ?? 40);
+    root.querySelector('#sExtractModel').value = agy.extractModel || 'gemini-helium-medium';
     root.querySelector('#sDreamModel').value = agy.dreamModel || 'gemini-helium-medium';
 
     root.querySelector('#saveSettingsBtn').onclick = async () => {
@@ -672,9 +960,12 @@
           writeMode: 'auto',
           dreaming: {
             enabled: root.querySelector('#sDreamEnabled').checked,
+            maxActiveAutoCards: Number(root.querySelector('#sMaxAutoCards').value) || 40,
           },
           extraction: {
             minImportance: Number(root.querySelector('#sMinImportance').value) || 3,
+            minNewUserTurns: Number(root.querySelector('#sMinTurns').value) || 3,
+            allowAutoDeadEnd: root.querySelector('#sAllowAutoDeadEnd').checked,
           },
           llm: {
             provider: root.querySelector('#sLlmProvider').value,

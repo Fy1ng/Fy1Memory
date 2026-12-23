@@ -21,6 +21,7 @@ import {
 } from '../lib/db.mjs';
 import { runDreaming, shouldTriggerAutoDream } from '../lib/dreamer.mjs';
 import {
+  AUTO_EXTRACTION_TYPES,
   assertExtractionLease,
   claimNextExtractionJob,
   enqueueExtractionJob,
@@ -35,6 +36,8 @@ import { atomicWriteJson } from '../lib/lock.mjs';
 import { readProfileMarkdown, writeProfileMarkdown } from '../lib/markdown-store.mjs';
 import { ensureDataLayout, layoutPaths, projectPaths, resolveProjectIdentity } from '../lib/paths.mjs';
 import { buildSessionStartContext, hybridRetrieve, isTrivialPrompt } from '../lib/retriever.mjs';
+import { inspectTranscriptForEnqueue } from '../lib/transcript.mjs';
+import { handleHookPayload } from '../scripts/hook.mjs';
 import { startMemorySidecar } from '../sidecars/memory/main.mjs';
 import { readClientScript, renderMemoryUiHtml } from '../sidecars/memory/ui/app.mjs';
 
@@ -1047,4 +1050,382 @@ test('Fixed auto UX removes 2A/2B copy, tightens extraction quality gates, block
   assert.equal(isTrivialPrompt('显卡型号'), false);
   assert.equal(isTrivialPrompt('foo-bar'), false);
   assert.equal(isTrivialPrompt('PowerShell 5.1 怎么检查 $LASTEXITCODE'), false);
+});
+
+test('Anti-noise upgrade: tail-only first enqueue, assistant truncation, turn debounce, explicit-write skip, plugin CWD isolation, auto dead_end block & dedup', async t => {
+  const { dir, paths, config, searchDb, workflowDb } = makeTempEnv(t);
+  const env = { ...process.env, FY1_MEMORY_DATA_DIR: dir };
+
+  // 1. Historical 20-turn transcript on first Stop hook fast-forwards to last 6 turns only
+  const histPath = path.join(dir, 'huge-history.jsonl');
+  const histLines = [];
+  for (let i = 0; i < 20; i++) {
+    histLines.push(JSON.stringify({
+      step_index: i * 2,
+      source: 'USER_EXPLICIT',
+      type: 'USER_INPUT',
+      status: 'DONE',
+      content: `<USER_REQUEST>HIST_TURN_${i} 讨论长期工作流偏好 ${i}</USER_REQUEST>`,
+    }));
+    histLines.push(JSON.stringify({
+      step_index: i * 2 + 1,
+      source: 'MODEL',
+      type: 'PLANNER_RESPONSE',
+      status: 'DONE',
+      content: `收到回复 ${i}\n\`\`\`js\nconst hugeCodeDump = "${'Z'.repeat(1200)}";\n\`\`\`\n${'汇报流水账内容'.repeat(120)}`,
+    }));
+  }
+  fs.writeFileSync(histPath, histLines.join('\n') + '\n', 'utf8');
+
+  const stopHist = await handleHookPayload(JSON.stringify({
+    hookEventName: 'Stop',
+    conversationId: 'conv-hist-20',
+    transcriptPath: histPath,
+    fullyIdle: true,
+    continuationActive: false,
+    terminationReason: 'NO_TOOL_CALL',
+  }), { env });
+  assert.deepEqual(stopHist.output, { decision: 'allow' });
+
+  const seeded = workflowDb.prepare("SELECT last_committed_step FROM extraction_cursors WHERE conversation_id = 'conv-hist-20'").get();
+  assert.equal(seeded.last_committed_step, 27, '20 turns with initialTailTurns=6 must seed cursor right before step 28 (TURN 14)');
+
+  // 6 unprocessed turns >= minNewUserTurns (3) -> immediately claimable (next_retry_at = 0)
+  const histJob = claimNextExtractionJob(workflowDb, { workerId: 'w-hist' });
+  assert.ok(histJob);
+  let capturedHistSlice = [];
+  await processExtractionJob({
+    paths, config, searchDb, workflowDb, embedder: null, job: histJob,
+    llmClient: {
+      invokeJson: async ({ payload }) => {
+        capturedHistSlice = payload.conversation_slice;
+        return { json: { memories: [] }, model: 'mock', transport: 'mock' };
+      },
+    },
+  });
+  const seenTurns = capturedHistSlice
+    .filter(m => m.role === 'user')
+    .map(m => Number(/HIST_TURN_(\d+)/.exec(m.text)?.[1]));
+  assert.deepEqual(seenTurns, [14, 15, 16, 17, 18, 19], 'Must only extract the last 6 tail turns on first encounter');
+  const assistantReplies = capturedHistSlice.filter(m => m.role === 'assistant');
+  assert.equal(assistantReplies.length, 6);
+  for (const a of assistantReplies) {
+    assert.ok(!a.text.includes('hugeCodeDump'), 'Fenced code blocks must be stripped from assistant replies');
+    assert.ok(a.text.length <= 345, `Assistant reply must be clipped near 320 chars, got ${a.text.length}`);
+  }
+
+  // 2. Turn throttling: 1-turn Stop defers via idleFlushSeconds; 3rd turn clears defer immediately
+  const throttlePath = path.join(dir, 'throttle.jsonl');
+  const writeTurns = count => {
+    const ls = [];
+    for (let i = 0; i < count; i++) {
+      ls.push(JSON.stringify({ step_index: i * 2, source: 'USER_EXPLICIT', type: 'USER_INPUT', status: 'DONE', content: `短轮次 ${i}` }));
+      ls.push(JSON.stringify({ step_index: i * 2 + 1, source: 'MODEL', type: 'PLANNER_RESPONSE', status: 'DONE', content: `回复 ${i}` }));
+    }
+    fs.writeFileSync(throttlePath, ls.join('\n') + '\n', 'utf8');
+  };
+  writeTurns(1);
+  await handleHookPayload(JSON.stringify({
+    hookEventName: 'Stop', conversationId: 'conv-thr', transcriptPath: throttlePath,
+    fullyIdle: true, continuationActive: false, terminationReason: 'NO_TOOL_CALL',
+  }), { env });
+  const row1 = workflowDb.prepare("SELECT next_retry_at FROM extraction_queue WHERE conversation_id = 'conv-thr'").get();
+  assert.ok(row1.next_retry_at > Date.now() + 60_000, '1-turn Stop must defer extraction');
+  assert.equal(claimNextExtractionJob(workflowDb, { workerId: 'w-thr' }), null);
+
+  writeTurns(3);
+  await handleHookPayload(JSON.stringify({
+    hookEventName: 'Stop', conversationId: 'conv-thr', transcriptPath: throttlePath,
+    fullyIdle: true, continuationActive: false, terminationReason: 'NO_TOOL_CALL',
+  }), { env });
+  const row3 = workflowDb.prepare("SELECT next_retry_at FROM extraction_queue WHERE conversation_id = 'conv-thr'").get();
+  assert.equal(row3.next_retry_at, 0, '3rd turn must release throttle immediately');
+  const thrJob = claimNextExtractionJob(workflowDb, { workerId: 'w-thr' });
+  assert.equal(thrJob?.conversation_id, 'conv-thr');
+  workflowDb.prepare("DELETE FROM extraction_queue WHERE conversation_id = 'conv-thr'").run();
+
+  // 3. Turn-matched explicit write mutual exclusion (and follow-up turn re-enables extraction)
+  const expPath = path.join(dir, 'explicit-skip.jsonl');
+  const t0 = Date.now() - 2000;
+  fs.writeFileSync(expPath, [
+    JSON.stringify({ step_index: 0, source: 'USER_EXPLICIT', type: 'USER_INPUT', status: 'DONE', created_at: new Date(t0).toISOString(), content: '记住我的主数据库配置' }),
+    JSON.stringify({ step_index: 1, source: 'MODEL', type: 'PLANNER_RESPONSE', status: 'DONE', created_at: new Date(t0 + 500).toISOString(), content: '已为你保存' }),
+  ].join('\n') + '\n', 'utf8');
+  await commitSaveCard({
+    paths, searchDb, workflowDb,
+    payload: { scope: 'global', type: 'reference', title: '主数据库显式记录', body: '显式保存的数据库入口说明。', source: 'explicit', origin_conversation: 'conv-exp-skip' },
+  });
+  enqueueExtractionJob(workflowDb, { conversationId: 'conv-exp-skip', transcriptPath: expPath, targetStep: 1 });
+  const jExp1 = claimNextExtractionJob(workflowDb, { workerId: 'w-exp' });
+  let llmCalls = 0;
+  const skipRes = await processExtractionJob({
+    paths, config, searchDb, workflowDb, embedder: null, job: jExp1,
+    llmClient: { invokeJson: async () => { llmCalls++; return { json: { memories: [] }, model: 'mock', transport: 'mock' }; } },
+  });
+  assert.equal(skipRes.status, 'skipped_explicit_write');
+  assert.equal(llmCalls, 0, 'Must skip LLM when explicit write already occurred during this turn');
+
+  // Append a NEW user turn AFTER the explicit write -> extraction MUST run
+  fs.appendFileSync(expPath, JSON.stringify({
+    step_index: 2, source: 'USER_EXPLICIT', type: 'USER_INPUT', status: 'DONE',
+    created_at: new Date(Date.now() + 60_000).toISOString(),
+    content: '另外以后所有前端代码默认用中文注释',
+  }) + '\n', 'utf8');
+  enqueueExtractionJob(workflowDb, { conversationId: 'conv-exp-skip', transcriptPath: expPath, targetStep: 2 });
+  const jExp2 = claimNextExtractionJob(workflowDb, { workerId: 'w-exp' });
+  const runRes = await processExtractionJob({
+    paths, config, searchDb, workflowDb, embedder: null, job: jExp2,
+    llmClient: { invokeJson: async () => { llmCalls++; return { json: { memories: [] }, model: 'mock', transport: 'mock' }; } },
+  });
+  assert.equal(runRes.status, 'committed');
+  assert.equal(llmCalls, 1, 'Subsequent turn after explicit write must run extraction normally');
+
+  // 4. Plugin automation CWD isolation (fy1-agy-retitle/worker-cwd) skips SessionStart, PreInvocation, Stop, AND extractor
+  const retitleCwd = path.join(os.homedir(), '.gemini', 'antigravity', 'plugin_data', 'fy1-agy-retitle', 'worker-cwd');
+  for (const hookEventName of ['SessionStart', 'PreInvocation', 'Stop']) {
+    const res = await handleHookPayload(JSON.stringify({
+      hookEventName,
+      conversationId: 'conv-retitle-bot',
+      invocationNum: 0,
+      lastUserInput: '请为以下对话生成简短标题',
+      cwd: retitleCwd,
+      transcriptPath: histPath,
+      fullyIdle: true,
+      continuationActive: false,
+      terminationReason: 'NO_TOOL_CALL',
+    }), { env });
+    assert.equal(res.skipped, 'plugin_automation_cwd', `${hookEventName} must skip plugin automation CWD`);
+  }
+  assert.equal(workflowDb.prepare("SELECT * FROM extraction_queue WHERE conversation_id = 'conv-retitle-bot'").get(), undefined);
+
+  // Defense-in-depth inside processExtractionJob
+  enqueueExtractionJob(workflowDb, { conversationId: 'conv-retitle-direct', transcriptPath: expPath, workspacePath: retitleCwd, targetStep: 2 });
+  const jBot = claimNextExtractionJob(workflowDb, { workerId: 'w-bot' });
+  let botLlmCalled = false;
+  const botRes = await processExtractionJob({
+    paths, config, searchDb, workflowDb, embedder: null, job: jBot,
+    llmClient: { invokeJson: async () => { botLlmCalled = true; return { json: { memories: [] }, model: 'mock', transport: 'mock' }; } },
+  });
+  assert.equal(botRes.status, 'skipped_plugin_automation');
+  assert.equal(botLlmCalled, false);
+
+  // 5. Auto dead_end blocked by default + lexical & vector dedup (0.86) + explicit conflict (0.80)
+  const autoFiltered = validateExtractedMemories({
+    memories: [
+      { scope: 'global', type: 'dead_end', title: '一次性报错记录', body: '某次调试时遇到的偶发构建错误和临时解法。', importance: 5, confidence: 0.95 },
+      { scope: 'global', type: 'feedback', title: '优先使用中文标签', body: '面板内全部筛选和分类名称默认使用中文展示。', importance: 4, confidence: 0.9 },
+    ],
+  }, { minImportance: 3, maxPerBatch: 2, allowedTypes: AUTO_EXTRACTION_TYPES });
+  assert.deepEqual(autoFiltered.map(x => x.type), ['feedback'], 'Auto extraction must drop dead_end instead of reclassifying it');
+
+  // Seed 1 explicit card + 1 auto card with known vectors to verify 0.86 dedup & 0.80 manual conflict
+  const baseAuto = await commitSaveCard({
+    paths, searchDb, workflowDb,
+    embedding: new Float32Array([1, 0, 0, 0]),
+    embeddingModel: 'unit:q8',
+    payload: { scope: 'global', type: 'user', title: '本机硬件 48GB 内存与 9800X3D', body: '主力开发台式机为 Ryzen 9800X3D 搭配 48GB 内存运行 Windows 11。', source: 'auto', importance: 4 },
+  });
+  const baseExplicit = await commitSaveCard({
+    paths, searchDb, workflowDb,
+    embedding: new Float32Array([0, 1, 0, 0]),
+    embeddingModel: 'unit:q8',
+    payload: { scope: 'global', type: 'feedback', title: '严禁修改已有测试断言', body: '修复代码时绝不为了跑绿而删改原有测试断言。', source: 'explicit', importance: 5 },
+  });
+  const trDedup = path.join(dir, 'dedup.jsonl');
+  fs.writeFileSync(trDedup, JSON.stringify({ step_index: 0, source: 'USER_EXPLICIT', type: 'USER_INPUT', status: 'DONE', content: '确认硬件和测试规范' }) + '\n', 'utf8');
+  enqueueExtractionJob(workflowDb, { conversationId: 'conv-dedup', transcriptPath: trDedup, targetStep: 0 });
+  const jDedup = claimNextExtractionJob(workflowDb, { workerId: 'w-dedup' });
+  const fakeEmbedder = {
+    isReady: () => true,
+    modelSignature: 'unit:q8',
+    embedPassage: async text => {
+      if (text.includes('向量近重')) return new Float32Array([0.88, 0, 0.47497, 0]); // cos = 0.88 vs baseAuto -> dedup skip!
+      if (text.includes('手动冲突')) return new Float32Array([0, 0.83, 0.55776, 0]); // cos = 0.83 vs baseExplicit -> pending_review!
+      return new Float32Array([0, 0, 0, 1]);
+    },
+  };
+  const dedupRes = await processExtractionJob({
+    paths, config: { ...config, extraction: { ...config.extraction, maxCardsPerBatch: 4 } },
+    searchDb, workflowDb, embedder: fakeEmbedder, job: jDedup,
+    llmClient: {
+      invokeJson: async () => ({
+        json: {
+          memories: [
+            { scope: 'global', type: 'dead_end', title: '自动排错应被丢弃', body: '默认配置下自动提炼不得写入排错踩坑卡片。', importance: 5 },
+            { scope: 'global', type: 'user', title: '本机硬件 48GB 内存与 9800X3D 复述', body: '主力开发台式机为 Ryzen 9800X3D 搭配 48GB 内存运行 Windows 11 系统。', importance: 4 },
+            { scope: 'global', type: 'user', title: '向量近重硬件描述', body: '完全换了措辞但向量相似度达到零点八八的重复硬件信息。', importance: 4 },
+            { scope: 'global', type: 'feedback', title: '手动冲突测试规则', body: '自动提炼出的与显式测试规范高度相关的新说法。', importance: 4 },
+          ],
+        },
+        model: 'mock', transport: 'mock',
+      }),
+    },
+  });
+  assert.equal(dedupRes.saved, 0);
+  assert.equal(dedupRes.skippedDuplicates, 2, 'Both lexical near-dup AND 0.88 cosine near-dup must be skipped');
+  assert.equal(dedupRes.conflicts, 1, '0.83 cosine against explicit card must route to pending_review');
+  const pendingCards = listCards(searchDb, { status: 'pending_review' });
+  assert.equal(pendingCards.length, 1);
+  assert.equal(pendingCards[0].conflict_with, baseExplicit.card.id);
+  assert.equal(getCardById(searchDb, baseAuto.card.id).status, 'active');
+
+  // Verify inspectTranscriptForEnqueue returns -1 seedCursorStep when turns <= initialTailTurns
+  const smallInfo = inspectTranscriptForEnqueue(trDedup, { afterStepIndex: -1, initialTailTurns: 6 });
+  assert.equal(smallInfo.seedCursorStep, -1);
+  assert.equal(smallInfo.unprocessedUserTurns, 1);
+});
+
+test('Dreaming cooldown ignores zero-card skipped runs and active pruning archives stale auto cards while protecting manual cards', async t => {
+  const { paths, config, searchDb, workflowDb } = makeTempEnv(t);
+
+  // Seed 6 extraction cursors so conversation count gate is satisfied
+  for (let i = 0; i < 6; i++) {
+    workflowDb.prepare(
+      "INSERT INTO extraction_cursors (conversation_id, last_committed_step, updated_at) VALUES (?, 5, '2026-12-23T01:00:00.000Z')",
+    ).run(`dc_${i}`);
+  }
+
+  // 1. With 0 active cards: shouldTriggerAutoDream returns too_few_cards, and non-manual runDreaming logs status='skipped'
+  const gateEmpty = shouldTriggerAutoDream(workflowDb, config, Date.parse('2026-12-23T02:00:00.000Z'), { searchDb });
+  assert.equal(gateEmpty.due, false);
+  assert.equal(gateEmpty.reason, 'too_few_cards');
+
+  const skipRun = await runDreaming({ paths, config, searchDb, workflowDb, embedder: null, llmClient: { invokeJson: async () => { throw new Error('should not call LLM'); } }, manual: false });
+  assert.equal(skipRun.summary.skipped, true);
+  const runRow = workflowDb.prepare('SELECT status FROM dream_runs WHERE id = ?').get(skipRun.runId);
+  assert.equal(runRow.status, 'skipped');
+
+  // Also insert a legacy zero-card row that old versions logged as status='completed' with {"skipped":true}
+  workflowDb.prepare(`
+    INSERT INTO dream_runs (id, started_at, finished_at, status, conversations_processed, summary_json)
+    VALUES ('legacy_zero', '2026-12-23T01:30:00.000Z', '2026-12-23T01:30:01.000Z', 'completed', 0, '{"skipped":true,"reason":"too_few_cards"}')
+  `).run();
+
+  // Add 2 auto cards + 1 explicit card -> gate MUST now be due (not blocked by either skipped row!)
+  const staleAuto = await commitSaveCard({
+    paths, searchDb, workflowDb,
+    payload: { scope: 'global', type: 'project', title: '一次性发布日志噪声', body: '2026-12-20 合入本地主分支测试通过。', source: 'auto', importance: 2 },
+  });
+  const keepAuto = await commitSaveCard({
+    paths, searchDb, workflowDb,
+    payload: { scope: 'global', type: 'user', title: '长期环境配置', body: 'Windows 11 + Node 22 开发环境。', source: 'auto', importance: 4 },
+  });
+  const manualCard = await commitSaveCard({
+    paths, searchDb, workflowDb,
+    payload: { scope: 'global', type: 'feedback', title: '手动保护核心卡', body: '绝对不能被 Dreaming 主动归档。', source: 'explicit', importance: 5 },
+  });
+
+  const gateReady = shouldTriggerAutoDream(workflowDb, config, Date.parse('2026-12-23T02:00:00.000Z'), { searchDb });
+  assert.equal(gateReady.due, true, 'Skipped 0-card runs must NEVER lock out 24h cooldown');
+
+  // 2. Dreaming active pruning under auto mode archives staleAuto, protects manualCard, and sends budget metadata
+  let capturedDreamPayload = null;
+  const pruneLlm = {
+    invokeJson: async ({ payload }) => {
+      capturedDreamPayload = payload;
+      return {
+        json: {
+          merges: [],
+          supersedes: [],
+          archives: [
+            { id: staleAuto.card.id, reason: 'one-off merge changelog noise' },
+            { id: manualCard.card.id, reason: 'attempt to archive explicit card' },
+          ],
+          date_updates: [],
+          profile_markdown: '',
+        },
+        model: 'mock', transport: 'mock',
+      };
+    },
+  };
+
+  // First test Mode 2B: archive MUST become advisory suggestion only, leaving staleAuto active
+  const cfg2b = saveConfigPatch(paths.configPath, { writeMode: '2b' });
+  const res2b = await runDreaming({ paths, config: cfg2b, searchDb, workflowDb, embedder: null, llmClient: pruneLlm, manual: true });
+  assert.equal(res2b.summary.archivesCount, 0);
+  assert.equal(res2b.summary.advisorySuggestionsCount, 1);
+  assert.equal(getCardById(searchDb, staleAuto.card.id).status, 'active');
+
+  // Now test fixed auto mode: staleAuto archived, manualCard & keepAuto stay active
+  const cfgAuto = saveConfigPatch(paths.configPath, { writeMode: 'auto' });
+  const resAuto = await runDreaming({ paths, config: cfgAuto, searchDb, workflowDb, embedder: null, llmClient: pruneLlm, manual: true });
+  assert.equal(capturedDreamPayload.max_active_auto_cards, 40);
+  assert.equal(capturedDreamPayload.active_auto_counts_by_scope.global, 2);
+  assert.equal(resAuto.summary.archivesCount, 1);
+  assert.equal(getCardById(searchDb, staleAuto.card.id).status, 'archived');
+  assert.equal(getCardById(searchDb, keepAuto.card.id).status, 'active');
+  assert.equal(getCardById(searchDb, manualCard.card.id).status, 'active', 'Explicit card must NEVER be archived by Dreaming');
+});
+
+test('UI renders Chinese category filters & batch controls and Sidecar batch endpoints enforce per-card content_hash & status validation', async t => {
+  // 1. Verify rendered UI copy & script syntax
+  const fullHtml = renderMemoryUiHtml({ mode: 'full', version: '0.1.0' });
+  for (const label of ['个人偏好', '协作纠偏', '项目决策', '排错踩坑', '外部参考', '全选', '反选', '取消选择', '批量归档', '批量删除']) {
+    assert.ok(fullHtml.includes(label), `Full UI must include Chinese label "${label}"`);
+  }
+  assert.doesNotMatch(fullHtml, /\b2A\b|\b2B\b/i);
+
+  // 2. Verify Sidecar /api/cards/batch-status & /api/cards/batch-delete HTTP contracts
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fy1-batch-'));
+  const paths = layoutPaths(dir);
+  ensureDataLayout(paths);
+  atomicWriteJson(paths.configPath, { embedding: { enabled: false }, llm: { provider: 'off' } });
+  const sidecar = await startMemorySidecar({ standalonePort: 0, dataDirOverride: dir });
+  t.after(async () => {
+    await sidecar.shutdown();
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  const post = async (route, body) => {
+    const res = await fetch(`http://127.0.0.1:${sidecar.uiPort}${route}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+    return { status: res.status, json: await res.json() };
+  };
+
+  const c1 = (await post('/api/card/save', { scope: 'global', type: 'user', title: '批量测试1', body: '正文内容1' })).json.card;
+  const c2 = (await post('/api/card/save', { scope: 'global', type: 'project', title: '批量测试2', body: '正文内容2' })).json.card;
+  const c3 = (await post('/api/card/save', { scope: 'global', type: 'reference', title: '批量测试3', body: '正文内容3' })).json.card;
+
+  // Invalid nextStatus must be rejected (never silently default to 'active')
+  const badStatus = await post('/api/cards/batch-status', {
+    items: [{ id: c1.id, expectedContentHash: c1.content_hash }],
+    nextStatus: 'bogus_status',
+  });
+  assert.equal(badStatus.status, 500);
+  assert.match(badStatus.json.error, /Invalid batch nextStatus/i);
+
+  // Partial hash conflict: c1 fresh hash succeeds, c2 stale hash fails cleanly
+  const batchArch = await post('/api/cards/batch-status', {
+    items: [
+      { id: c1.id, expectedContentHash: c1.content_hash },
+      { id: c2.id, expectedContentHash: 'wrong_hash_0000' },
+    ],
+    nextStatus: 'archived',
+  });
+  assert.equal(batchArch.status, 200);
+  assert.deepEqual(batchArch.json.succeeded, [c1.id]);
+  assert.equal(batchArch.json.failed.length, 1);
+  assert.equal(batchArch.json.failed[0].id, c2.id);
+  assert.equal(getCardById(sidecar.searchDb, c1.id).status, 'archived');
+  assert.equal(getCardById(sidecar.searchDb, c2.id).status, 'active');
+
+  // Batch delete with fresh hashes for c1 (re-read after archive!) & c3, plus stale hash for c2
+  const c1Archived = getCardById(sidecar.searchDb, c1.id);
+  const batchDel = await post('/api/cards/batch-delete', {
+    items: [
+      { id: c1.id, expectedContentHash: c1Archived.content_hash },
+      { id: c3.id, expectedContentHash: c3.content_hash },
+      { id: c2.id, expectedContentHash: 'stale_del_hash' },
+    ],
+  });
+  assert.equal(batchDel.status, 200);
+  assert.deepEqual(batchDel.json.succeeded, [c1.id, c3.id]);
+  assert.equal(batchDel.json.failed.length, 1);
+  assert.equal(batchDel.json.failed[0].id, c2.id);
+  assert.equal(getCardById(sidecar.searchDb, c1.id), null);
+  assert.equal(getCardById(sidecar.searchDb, c3.id), null);
+  assert.equal(getCardById(sidecar.searchDb, c2.id).status, 'active');
 });

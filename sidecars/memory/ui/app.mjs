@@ -184,13 +184,44 @@ export function renderMemoryUiHtml({ mode = 'aux', version = '0.1.0' } = {}) {
   .card {
     background: var(--fm-surface); border: 1px solid var(--fm-card-border);
     border-radius: var(--fm-radius); padding: 11px 13px; margin-bottom: 10px;
+    transition: border-color 0.14s, background-color 0.14s;
   }
   .card.conflict { border-color: var(--fm-warn-border); }
+  .card.selected {
+    border-color: var(--fm-primary-border);
+    background: color-mix(in srgb, var(--fm-primary) 6%, var(--fm-surface));
+  }
   .card-head {
     display: flex; justify-content: space-between; align-items: flex-start; gap: 8px;
     margin-bottom: 6px;
   }
+  .card-head-left { display: flex; align-items: flex-start; gap: 9px; min-width: 0; flex: 1; }
+  .card-select-cb {
+    width: 15px; height: 15px; margin: 2px 0 0 0; cursor: pointer;
+    accent-color: var(--fm-primary); flex: none;
+  }
   .card-title { font-weight: 600; font-size: 13px; color: var(--fm-text); word-break: break-word; }
+
+  .batch-bar {
+    display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+    gap: 8px; padding: 8px 11px; margin-bottom: 10px;
+    border-radius: 9px; border: 1px solid var(--fm-border);
+    background: var(--fm-surface);
+  }
+  .batch-bar.has-selection {
+    border-color: var(--fm-primary-border);
+    background: color-mix(in srgb, var(--fm-primary) 7%, var(--fm-surface));
+  }
+  .batch-group { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+  .batch-master {
+    display: inline-flex; align-items: center; gap: 6px;
+    font-size: 12px; font-weight: 500; color: var(--fm-text); cursor: pointer; user-select: none;
+  }
+  .batch-master input[type="checkbox"] {
+    width: 15px; height: 15px; accent-color: var(--fm-primary); cursor: pointer; margin: 0;
+  }
+  .batch-count { font-size: 12px; color: var(--fm-muted); margin-left: 2px; }
+  .batch-bar.has-selection .batch-count { color: var(--fm-primary); font-weight: 600; }
   .card-meta { display: flex; flex-wrap: wrap; gap: 5px; margin-bottom: 6px; font-size: 11px; color: var(--fm-muted); }
   .tag {
     padding: 1px 6px; border-radius: 5px; background: var(--fm-surface-2);
@@ -273,18 +304,18 @@ export function renderMemoryUiHtml({ mode = 'aux', version = '0.1.0' } = {}) {
       <div class="form-row">
         <label>归属</label>
         <select id="editScope" style="width:100%;">
-          <option value="global">全局 (global)</option>
-          <option value="project">当前项目 (project)</option>
+          <option value="global">全局</option>
+          <option value="project">当前项目</option>
         </select>
       </div>
       <div class="form-row">
         <label>分类</label>
         <select id="editType" style="width:100%;">
-          <option value="user">user (个人偏好/环境)</option>
-          <option value="feedback">feedback (纠偏/习惯)</option>
-          <option value="project">project (项目决策)</option>
-          <option value="dead_end">dead_end (踩坑与解法)</option>
-          <option value="reference">reference (外部入口)</option>
+          <option value="user">个人偏好 (背景/硬件/习惯)</option>
+          <option value="feedback">协作纠偏 (规则/沟通偏好)</option>
+          <option value="project">项目决策 (架构/长期约束)</option>
+          <option value="dead_end">排错踩坑 (关键根因与解法)</option>
+          <option value="reference">外部参考 (服务器/入口指针)</option>
         </select>
       </div>
     </div>

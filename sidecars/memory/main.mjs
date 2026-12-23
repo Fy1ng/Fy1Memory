@@ -45,10 +45,11 @@ import {
 } from '../../lib/extractor.mjs';
 import { createInternalIpcServer } from '../../lib/ipc.mjs';
 import { atomicWriteJson } from '../../lib/lock.mjs';
-import { readProfileMarkdown } from '../../lib/markdown-store.mjs';
+import { readProfileMarkdown, VALID_STATUSES } from '../../lib/markdown-store.mjs';
 import {
   canonicalDataRoot,
   ensureDataLayout,
+  isInternalPluginAutomationPath,
   layoutPaths,
   recordProjectRoot,
   resolveProjectIdentity,
@@ -59,6 +60,7 @@ import {
   buildSessionStartContext,
   hybridRetrieve,
 } from '../../lib/retriever.mjs';
+import { inspectTranscriptForEnqueue } from '../../lib/transcript.mjs';
 import { renderMemoryUiHtml } from './ui/app.mjs';
 
 suppressSqliteWarning();
@@ -164,7 +166,7 @@ export async function startMemorySidecar({ standalonePort = null, dataDirOverrid
       }
       // Check low-frequency auto Dreaming gate after queue drains
       const liveCfg = reloadLiveConfig();
-      if (!shuttingDown && !dreamRunning && liveCfg.enabled && shouldTriggerAutoDream(workflowDb, liveCfg).due) {
+      if (!shuttingDown && !dreamRunning && liveCfg.enabled && shouldTriggerAutoDream(workflowDb, liveCfg, Date.now(), { searchDb }).due) {
         dreamRunning = true;
         try {
           await runDreaming({ paths, config: liveCfg, searchDb, workflowDb, embedder, llmClient, manual: false });
@@ -322,12 +324,32 @@ export async function startMemorySidecar({ standalonePort = null, dataDirOverrid
         });
       },
       '/ipc/enqueue-extract': async data => {
+        if (isInternalPluginAutomationPath(data?.workspacePath)) {
+          return { ok: true, queued: false, skipped: 'plugin_automation_cwd' };
+        }
+        const liveCfg = reloadLiveConfig();
         if (data?.projectKey && data?.workspacePath) {
           recordProjectRoot(paths, data.projectKey, data.workspacePath);
         }
-        enqueueExtractionJob(workflowDb, data);
-        setImmediate(() => { void drainExtractionQueue(); });
-        return { ok: true, queued: true };
+        const cid = String(data?.conversationId || '').trim();
+        const curRow = cid
+          ? workflowDb.prepare('SELECT last_committed_step FROM extraction_cursors WHERE conversation_id = ?').get(cid)
+          : null;
+        const afterStep = curRow ? Number(curRow.last_committed_step) : -1;
+        const initialTailTurns = Number(liveCfg.extraction?.initialTailTurns ?? 6);
+        const inspected = inspectTranscriptForEnqueue(data?.transcriptPath, { afterStepIndex: afterStep, initialTailTurns });
+        const minTurns = Math.max(1, Number(liveCfg.extraction?.minNewUserTurns ?? 3));
+        const idleFlushMs = Math.max(0, Number(liveCfg.extraction?.idleFlushSeconds ?? 180)) * 1000;
+        const deferMs = inspected.unprocessedUserTurns >= minTurns ? 0 : idleFlushMs;
+        enqueueExtractionJob(workflowDb, {
+          ...data,
+          deferMs,
+          seedCursorStep: afterStep < 0 ? inspected.seedCursorStep : -1,
+        });
+        if (deferMs === 0) {
+          setImmediate(() => { void drainExtractionQueue(); });
+        }
+        return { ok: true, queued: true, deferredMs: deferMs };
       },
       '/ipc/status': async () => ({
         version: PLUGIN_VERSION,
@@ -444,6 +466,67 @@ export async function startMemorySidecar({ standalonePort = null, dataDirOverrid
       expectedContentHash: data?.expectedContentHash || '',
       requireExpectedHash: true,
     }),
+    '/api/cards/batch-status': async data => {
+      const items = Array.isArray(data?.items) ? data.items : [];
+      if (items.length === 0 || items.length > 500) {
+        throw new Error('Batch items must contain 1 to 500 cards');
+      }
+      const nextStatus = String(data?.nextStatus || '').trim();
+      if (!VALID_STATUSES.has(nextStatus)) {
+        throw new Error(`Invalid batch nextStatus: ${nextStatus}`);
+      }
+      const promoteToManual = Boolean(data?.promoteToManual);
+      const reason = String(data?.reason || 'UI batch action');
+      const succeeded = [];
+      const failed = [];
+      for (const item of items) {
+        try {
+          await commitTransitionCardStatus({
+            paths,
+            searchDb,
+            workflowDb,
+            id: item?.id,
+            nextStatus,
+            promoteToManual,
+            actor: 'user',
+            reason,
+            expectedContentHash: item?.expectedContentHash || '',
+            requireExpectedHash: true,
+            expectedConflictContentHash: item?.expectedConflictContentHash || '',
+            requireConflictHash: true,
+            allowMissingConflictTarget: Boolean(item?.allowMissingConflictTarget),
+          });
+          succeeded.push(item.id);
+        } catch (err) {
+          failed.push({ id: item?.id || '', error: String(err?.message || err) });
+        }
+      }
+      return { ok: true, succeeded, failed };
+    },
+    '/api/cards/batch-delete': async data => {
+      const items = Array.isArray(data?.items) ? data.items : [];
+      if (items.length === 0 || items.length > 500) {
+        throw new Error('Batch items must contain 1 to 500 cards');
+      }
+      const succeeded = [];
+      const failed = [];
+      for (const item of items) {
+        try {
+          await commitDeleteCardPermanently({
+            paths,
+            searchDb,
+            workflowDb,
+            id: item?.id,
+            expectedContentHash: item?.expectedContentHash || '',
+            requireExpectedHash: true,
+          });
+          succeeded.push(item.id);
+        } catch (err) {
+          failed.push({ id: item?.id || '', error: String(err?.message || err) });
+        }
+      }
+      return { ok: true, succeeded, failed };
+    },
     '/api/profile/save': async data => commitSaveProfile({
       paths,
       content: String(data?.content || ''),
