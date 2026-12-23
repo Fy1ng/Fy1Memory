@@ -1358,12 +1358,19 @@ test('Dreaming cooldown ignores zero-card skipped runs and active pruning archiv
 });
 
 test('UI renders Chinese category filters & batch controls and Sidecar batch endpoints enforce per-card content_hash & status validation', async t => {
-  // 1. Verify rendered UI copy & script syntax
+  // 1. Verify rendered UI copy, script syntax, in-page confirm modal (no native confirm()), delete buttons, and icon close button
   const fullHtml = renderMemoryUiHtml({ mode: 'full', version: '0.1.0' });
-  for (const label of ['个人偏好', '协作纠偏', '项目决策', '排错踩坑', '外部参考', '全选', '反选', '取消选择', '批量归档', '批量删除']) {
+  for (const label of ['个人偏好', '协作纠偏', '项目决策', '排错踩坑', '外部参考', '全选', '反选', '取消选择', '批量归档', '批量彻底删除']) {
     assert.ok(fullHtml.includes(label), `Full UI must include Chinese label "${label}"`);
   }
   assert.doesNotMatch(fullHtml, /\b2A\b|\b2B\b/i);
+  assert.ok(fullHtml.includes('id="confirmModal"'), 'UI must include in-page confirmation modal');
+  assert.ok(fullHtml.includes('id="deleteEditBtn"'), 'Edit modal must include delete button');
+  assert.match(fullHtml, /id="closeModalBtn"[^>]*aria-label="关闭"[\s\S]*?<svg/, 'Close modal button must use icon SVG instead of text');
+  assert.doesNotMatch(fullHtml, /id="closeModalBtn"[^>]*>\s*关闭\s*<\/button>/, 'Close modal button must not use plain text 关闭');
+  const uiClientJs = readClientScript();
+  assert.doesNotMatch(uiClientJs, /(?<![.\w$])confirm\s*\(/, 'UI must NEVER call native window.confirm() which sandboxed Sidecar iframes block');
+  assert.doesNotMatch(uiClientJs, /window\.confirm\s*\(/, 'UI must NEVER call window.confirm()');
 
   // 2. Verify Sidecar /api/cards/batch-status & /api/cards/batch-delete HTTP contracts
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fy1-batch-'));

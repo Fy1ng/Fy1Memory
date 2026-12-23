@@ -103,11 +103,48 @@
   function isUserEditing() {
     const modal = document.getElementById('editModal');
     if (modal && modal.classList.contains('open')) return true;
+    const confirmModal = document.getElementById('confirmModal');
+    if (confirmModal && confirmModal.classList.contains('open')) return true;
     if (state.tab === 'profile' || state.tab === 'settings') return true;
     if (state.selectedIds.size > 0) return true;
     const ae = document.activeElement;
     if (ae && ['INPUT', 'TEXTAREA', 'SELECT'].includes(ae.tagName)) return true;
     return false;
+  }
+
+  let confirmResolver = null;
+  function closeConfirmDialog(accepted) {
+    const modal = document.getElementById('confirmModal');
+    if (modal) modal.classList.remove('open');
+    if (confirmResolver) {
+      const resolve = confirmResolver;
+      confirmResolver = null;
+      resolve(Boolean(accepted));
+    }
+  }
+
+  // Custom in-page confirmation modal (never uses window.confirm, which sandboxed Sidecar iframes silently block)
+  function askConfirmDialog({
+    title = '确认彻底删除',
+    message = '确认执行此操作?',
+    subtext = '此操作将永久移除对应文件且不可撤销.',
+    confirmLabel = '确认彻底删除',
+  } = {}) {
+    if (confirmResolver) closeConfirmDialog(false);
+    const modal = document.getElementById('confirmModal');
+    if (!modal) return Promise.resolve(false);
+    document.getElementById('confirmTitle').textContent = title;
+    document.getElementById('confirmMessage').textContent = message;
+    const subEl = document.getElementById('confirmSubtext');
+    if (subEl) {
+      subEl.textContent = subtext || '';
+      subEl.style.display = subtext ? '' : 'none';
+    }
+    document.getElementById('acceptConfirmBtn').textContent = confirmLabel;
+    modal.classList.add('open');
+    return new Promise(resolve => {
+      confirmResolver = resolve;
+    });
   }
 
   function clearSelection() {
@@ -281,14 +318,14 @@
     const actions = [];
     if (c.status === 'pending_review') {
       actions.push('<button class="btn sm ok" data-act="approve" data-id="' + esc(c.id) + '"' + hashAttr + conflictHashAttr + '>采纳生效</button>');
-      actions.push('<button class="btn sm danger" data-act="reject" data-id="' + esc(c.id) + '"' + hashAttr + '>忽略归档</button>');
+      actions.push('<button class="btn sm" data-act="reject" data-id="' + esc(c.id) + '"' + hashAttr + '>忽略归档</button>');
     } else if (c.status === 'active') {
       actions.push('<button class="btn sm" data-act="archive" data-id="' + esc(c.id) + '"' + hashAttr + '>标记过时/归档</button>');
     } else {
       actions.push('<button class="btn sm ok" data-act="restore" data-id="' + esc(c.id) + '"' + hashAttr + '>还原生效</button>');
-      actions.push('<button class="btn sm danger" data-act="delete" data-id="' + esc(c.id) + '"' + hashAttr + '>彻底删除</button>');
     }
     actions.push('<button class="btn sm" data-act="edit" data-id="' + esc(c.id) + '"' + hashAttr + '>编辑</button>');
+    actions.push('<button class="btn sm danger" data-act="delete" data-id="' + esc(c.id) + '"' + hashAttr + '>彻底删除</button>');
 
     const selectable = Boolean(opts.selectable);
     const isSelected = selectable && state.selectedIds.has(c.id);
@@ -346,7 +383,7 @@
     if (canRestore) {
       actionBtns.push('<button class="btn sm ok" id="batchRestoreBtn">批量还原 (' + selectedCards.filter(c => c.status === 'archived' || c.status === 'superseded').length + ')</button>');
     }
-    actionBtns.push('<button class="btn sm danger" id="batchDeleteBtn"' + (selCount === 0 ? ' disabled' : '') + '>批量删除' + (selCount > 0 ? (' (' + selCount + ')') : '') + '</button>');
+    actionBtns.push('<button class="btn sm danger" id="batchDeleteBtn"' + (selCount === 0 ? ' disabled' : '') + '>批量彻底删除' + (selCount > 0 ? (' (' + selCount + ')') : '') + '</button>');
 
     return (
       '<div class="batch-bar' + (selCount > 0 ? ' has-selection' : '') + '" id="batchBar">' +
@@ -417,7 +454,13 @@
 
     const runBatchDelete = async targetCards => {
       if (!targetCards.length || state.busy) return;
-      if (!confirm('确认彻底删除选中的 ' + targetCards.length + ' 张记忆卡片? 此操作不可撤销.')) return;
+      const ok = await askConfirmDialog({
+        title: '确认批量彻底删除',
+        message: '确认彻底删除选中的 ' + targetCards.length + ' 张记忆卡片?',
+        subtext: '此操作将永久移除对应的 Markdown 文件且不可撤销.',
+        confirmLabel: '确认删除 (' + targetCards.length + ')',
+      });
+      if (!ok) return;
       state.busy = true;
       try {
         const items = targetCards.map(c => ({ id: c.id, expectedContentHash: c.content_hash || '' }));
@@ -566,8 +609,16 @@
             });
             showToast('已还原生效');
           } else if (act === 'delete') {
-            if (!confirm('确认彻底删除该 Markdown 卡片? 此操作不可撤销.')) return;
+            const titleText = card?.title ? ('「' + card.title + '」') : '该记忆卡片';
+            const ok = await askConfirmDialog({
+              title: '确认彻底删除',
+              message: '确认彻底删除 ' + titleText + '?',
+              subtext: '此操作将永久移除对应的 Markdown 文件且不可撤销.',
+              confirmLabel: '确认彻底删除',
+            });
+            if (!ok) return;
             await apiPost('/api/card/delete', { id, expectedContentHash });
+            state.selectedIds.delete(id);
             showToast('已永久删除');
           }
           await loadSnapshot();
@@ -1009,6 +1060,8 @@
     document.getElementById('editTags').value = card ? (card.tags || []).join(', ') : '';
     document.getElementById('editImportance').value = card ? card.importance : 4;
     document.getElementById('editBody').value = card ? card.body : '';
+    const delBtn = document.getElementById('deleteEditBtn');
+    if (delBtn) delBtn.style.display = card ? '' : 'none';
     modal.classList.add('open');
   }
 
@@ -1019,6 +1072,47 @@
 
   document.getElementById('closeModalBtn').onclick = closeEditModal;
   document.getElementById('cancelEditBtn').onclick = closeEditModal;
+  document.getElementById('editModal').onclick = e => {
+    if (e.target === e.currentTarget) closeEditModal();
+  };
+  document.getElementById('deleteEditBtn').onclick = async () => {
+    const card = state.editingCard;
+    if (!card || state.busy) return;
+    const ok = await askConfirmDialog({
+      title: '确认彻底删除',
+      message: '确认彻底删除「' + (card.title || card.id) + '」?',
+      subtext: '此操作将永久移除对应的 Markdown 文件且不可撤销.',
+      confirmLabel: '确认彻底删除',
+    });
+    if (!ok) return;
+    state.busy = true;
+    try {
+      await apiPost('/api/card/delete', {
+        id: card.id,
+        expectedContentHash: card.content_hash || '',
+      });
+      state.selectedIds.delete(card.id);
+      closeEditModal();
+      showToast('已永久删除');
+      await loadSnapshot();
+    } catch (err) {
+      showToast('删除失败: ' + err.message);
+    } finally {
+      state.busy = false;
+    }
+  };
+
+  document.getElementById('closeConfirmBtn').onclick = () => closeConfirmDialog(false);
+  document.getElementById('cancelConfirmBtn').onclick = () => closeConfirmDialog(false);
+  document.getElementById('acceptConfirmBtn').onclick = () => closeConfirmDialog(true);
+  document.getElementById('confirmModal').onclick = e => {
+    if (e.target === e.currentTarget) closeConfirmDialog(false);
+  };
+  document.addEventListener('keydown', e => {
+    if (e.key !== 'Escape') return;
+    if (confirmResolver) closeConfirmDialog(false);
+    else if (document.getElementById('editModal')?.classList.contains('open')) closeEditModal();
+  });
   document.getElementById('saveEditBtn').onclick = async () => {
     const title = document.getElementById('editTitle').value.trim();
     const body = document.getElementById('editBody').value.trim();

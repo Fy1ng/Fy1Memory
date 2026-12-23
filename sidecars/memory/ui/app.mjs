@@ -174,6 +174,15 @@ export function renderMemoryUiHtml({ mode = 'aux', version = '0.1.0' } = {}) {
   .btn.danger { background: var(--fm-danger-soft); border-color: var(--fm-danger-border); color: var(--fm-danger); }
   .btn.sm { padding: 3px 8px; font-size: 11px; }
   .btn:disabled { opacity: 0.5; cursor: not-allowed; }
+  .icon-btn {
+    display: inline-flex; align-items: center; justify-content: center;
+    width: 28px; height: 28px; padding: 0; border-radius: 7px;
+    border: 1px solid transparent; background: transparent;
+    color: var(--fm-muted); cursor: pointer; flex: none;
+    transition: background-color 0.14s, color 0.14s, border-color 0.14s;
+  }
+  .icon-btn:hover { background: var(--fm-hover); color: var(--fm-text); border-color: var(--fm-border); }
+  .icon-btn:focus-visible { outline: none; border-color: var(--fm-primary); color: var(--fm-text); }
 
   .error-banner {
     background: var(--fm-danger-soft); border: 1px solid var(--fm-danger-border);
@@ -262,12 +271,21 @@ export function renderMemoryUiHtml({ mode = 'aux', version = '0.1.0' } = {}) {
     display: none; align-items: center; justify-content: center; padding: 16px; z-index: 50;
   }
   .modal-backdrop.open { display: flex; }
+  .modal-backdrop.confirm-layer { z-index: 65; }
   .modal {
     width: 100%; max-width: 560px; max-height: 88vh; overflow-y: auto;
     background: var(--fm-surface); color: var(--fm-text);
     border: 1px solid var(--fm-card-border);
     border-radius: 12px; padding: 16px;
   }
+  .modal.confirm-modal { max-width: 420px; }
+  .modal-footer {
+    display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    margin-top: 12px; flex-wrap: wrap;
+  }
+  .modal-footer-right { display: flex; align-items: center; gap: 8px; margin-left: auto; }
+  .confirm-msg { font-size: 13px; color: var(--fm-text); line-height: 1.6; margin: 8px 0 4px; word-break: break-word; }
+  .confirm-warn { font-size: 11.5px; color: var(--fm-danger); margin-top: 4px; }
 </style>
 </head>
 <body>
@@ -292,9 +310,13 @@ export function renderMemoryUiHtml({ mode = 'aux', version = '0.1.0' } = {}) {
 
 <div class="modal-backdrop" id="editModal">
   <div class="modal">
-    <div class="card-head">
+    <div class="card-head" style="align-items:center;">
       <div class="card-title" id="modalTitle">编辑记忆卡片</div>
-      <button class="btn sm" id="closeModalBtn">关闭</button>
+      <button class="icon-btn" id="closeModalBtn" type="button" aria-label="关闭" title="关闭">
+        <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
+          <path d="M4 4l8 8M12 4l-8 8"/>
+        </svg>
+      </button>
     </div>
     <div class="form-row">
       <label>标题</label>
@@ -333,9 +355,33 @@ export function renderMemoryUiHtml({ mode = 'aux', version = '0.1.0' } = {}) {
       <label>内容正文 (Markdown)</label>
       <textarea id="editBody" rows="6"></textarea>
     </div>
-    <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:10px;">
-      <button class="btn" id="cancelEditBtn">取消</button>
-      <button class="btn primary" id="saveEditBtn">保存</button>
+    <div class="modal-footer">
+      <button class="btn danger" id="deleteEditBtn" type="button" style="display:none;">彻底删除</button>
+      <div class="modal-footer-right">
+        <button class="btn" id="cancelEditBtn" type="button">取消</button>
+        <button class="btn primary" id="saveEditBtn" type="button">保存</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="modal-backdrop confirm-layer" id="confirmModal">
+  <div class="modal confirm-modal" role="dialog" aria-modal="true" aria-labelledby="confirmTitle">
+    <div class="card-head" style="align-items:center;">
+      <div class="card-title" id="confirmTitle">确认操作</div>
+      <button class="icon-btn" id="closeConfirmBtn" type="button" aria-label="关闭" title="关闭">
+        <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
+          <path d="M4 4l8 8M12 4l-8 8"/>
+        </svg>
+      </button>
+    </div>
+    <div class="confirm-msg" id="confirmMessage"></div>
+    <div class="confirm-warn" id="confirmSubtext">此操作将永久移除对应文件且不可撤销.</div>
+    <div class="modal-footer">
+      <div class="modal-footer-right">
+        <button class="btn" id="cancelConfirmBtn" type="button">取消</button>
+        <button class="btn danger" id="acceptConfirmBtn" type="button">确认彻底删除</button>
+      </div>
     </div>
   </div>
 </div>
