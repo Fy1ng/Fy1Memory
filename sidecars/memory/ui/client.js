@@ -129,7 +129,6 @@
     const cfgErr = snap.config?._configError || '';
     const dot = document.getElementById('healthDot');
     const embPill = document.getElementById('embedPill');
-    const modePill = document.getElementById('modePill');
 
     if (cfgErr) {
       dot.className = 'brand-dot err';
@@ -156,15 +155,6 @@
     } else {
       embPill.className = 'pill warn clickable';
       embPill.textContent = 'BM25 降级 (点击加载向量)';
-    }
-
-    const mode = snap.config?.writeMode === '2b' ? '2b' : '2a';
-    if (cfgErr) {
-      modePill.className = 'pill warn clickable';
-      modePill.textContent = '配置异常 (已保护熔断)';
-    } else {
-      modePill.className = 'pill accent';
-      modePill.textContent = mode === '2a' ? '模式: 2A 全自动' : '模式: 2B 先审后入';
     }
   }
 
@@ -465,7 +455,7 @@
     root.innerHTML =
       renderConfigErrorBanner() +
       (pending.length === 0
-        ? '<div class="empty">暂无待确认或冲突记忆. (可在顶部切换 2A 全自动 / 2B 先审后入模式)</div>'
+        ? '<div class="empty">暂无冲突待确认记忆 (全自动模式下仅与手动记忆冲突的条目会进入此处).</div>'
         : pending.map(c => renderCardItem(c)).join(''));
     bindBannerActions(root);
     bindCardActions(root);
@@ -620,11 +610,15 @@
           '<label class="check-row"><input type="checkbox" id="sDreamEnabled"' + (dream.enabled !== false ? ' checked' : '') + ' /> 启用低频自动 Dreaming 整理</label>' +
         '</div>' +
         '<div class="grid-2" style="margin-top:8px;">' +
-          '<div class="form-row"><label>自动提炼入库模式</label>' +
-            '<select id="sWriteMode" style="width:100%;"><option value="2a">2A - 全自动生效 (冲突进待确认)</option><option value="2b">2B - 全部先入待确认栏</option></select>' +
-          '</div>' +
           '<div class="form-row"><label>后台提炼后端</label>' +
             '<select id="sLlmProvider" style="width:100%;"><option value="agy">Antigravity 额度 (默认)</option><option value="openai">自定义 OpenAI 兼容 API</option><option value="off">关闭后台自动提炼</option></select>' +
+          '</div>' +
+          '<div class="form-row"><label>自动提炼最低重要度 (过滤碎条)</label>' +
+            '<select id="sMinImportance" style="width:100%;">' +
+              '<option value="3">>= 3 (推荐, 仅留高价值记忆)</option>' +
+              '<option value="4">>= 4 (极简, 仅留核心决策与大坑)</option>' +
+              '<option value="2">>= 2 (宽松)</option>' +
+            '</select>' +
           '</div>' +
         '</div>' +
         '<div class="grid-2">' +
@@ -664,8 +658,8 @@
       '</div>';
 
     bindBannerActions(root);
-    root.querySelector('#sWriteMode').value = cfg.writeMode || '2a';
     root.querySelector('#sLlmProvider').value = llm.provider || 'agy';
+    root.querySelector('#sMinImportance').value = String(cfg.extraction?.minImportance ?? 3);
     root.querySelector('#sExtractModel').value = agy.extractModel || 'gemini-helium-low';
     root.querySelector('#sDreamModel').value = agy.dreamModel || 'gemini-helium-medium';
 
@@ -675,9 +669,12 @@
           .split(/\r?\n/).map(s => s.trim()).filter(Boolean);
         await apiPost('/api/settings/save', {
           enabled: root.querySelector('#sEnabled').checked,
-          writeMode: root.querySelector('#sWriteMode').value,
+          writeMode: 'auto',
           dreaming: {
             enabled: root.querySelector('#sDreamEnabled').checked,
+          },
+          extraction: {
+            minImportance: Number(root.querySelector('#sMinImportance').value) || 3,
           },
           llm: {
             provider: root.querySelector('#sLlmProvider').value,
@@ -766,24 +763,6 @@
   };
 
   document.getElementById('refreshBtn').onclick = () => loadSnapshot();
-  document.getElementById('modePill').onclick = async () => {
-    if (state.snapshot?.config?._configError) {
-      state.tab = 'settings';
-      renderTabs();
-      renderMain();
-      showToast('配置异常熔断中, 请在设置页核对后保存恢复');
-      return;
-    }
-    const cur = state.snapshot?.config?.writeMode || '2a';
-    const next = cur === '2a' ? '2b' : '2a';
-    try {
-      await apiPost('/api/settings/save', { writeMode: next });
-      showToast(next === '2a' ? '已切换为 2A 全自动生效模式' : '已切换为 2B 先审后入模式');
-      await loadSnapshot();
-    } catch (err) {
-      showToast('切换失败: ' + err.message);
-    }
-  };
   document.getElementById('embedPill').onclick = async () => {
     try {
       await apiPost('/api/model/warmup', {});

@@ -2,7 +2,7 @@
   "name": "fy1-memory",
   "displayName": "Fy1 Memory",
   "version": "0.1.0",
-  "description": "Local-first cross-session memory for Antigravity 2.0: human-readable Markdown cards, SQLite FTS5 + local Qwen3-Embedding-0.6B ONNX hybrid recall, Mode 2A/2B automatic extraction & Dreaming consolidation, and native side-pane Web UI.",
+  "description": "Local-first cross-session memory for Antigravity 2.0: human-readable Markdown cards, SQLite FTS5 + local Qwen3-Embedding-0.6B ONNX hybrid recall, automatic background extraction & Dreaming consolidation, and native side-pane Web UI.",
   "logo": "assets/logo.svg",
   "author": {
     "name": "Fy1ng",

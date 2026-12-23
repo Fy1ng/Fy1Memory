@@ -249,7 +249,6 @@ export function renderMemoryUiHtml({ mode = 'aux', version = '0.1.0' } = {}) {
     </div>
     <div class="pills">
       <span id="embedPill" class="pill clickable" title="点击预热/重试本地向量模型">向量: 检测中</span>
-      <span id="modePill" class="pill accent" title="点击切换 2A 全自动 / 2B 先审后入">模式: 2A</span>
       <button class="btn sm" id="refreshBtn">刷新</button>
     </div>
   </header>

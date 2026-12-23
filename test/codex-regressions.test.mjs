@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { fileURLToPath } from 'node:url';
 import {
   commitDeleteCardPermanently,
   commitSaveCard,
@@ -27,12 +28,13 @@ import {
   markExtractionFailed,
   processExtractionJob,
   renewExtractionLease,
+  validateExtractedMemories,
 } from '../lib/extractor.mjs';
 import { MemoryLlmClient, buildTextPrompt } from '../lib/llm-client.mjs';
 import { atomicWriteJson } from '../lib/lock.mjs';
 import { readProfileMarkdown, writeProfileMarkdown } from '../lib/markdown-store.mjs';
 import { ensureDataLayout, layoutPaths, projectPaths, resolveProjectIdentity } from '../lib/paths.mjs';
-import { buildSessionStartContext, hybridRetrieve } from '../lib/retriever.mjs';
+import { buildSessionStartContext, hybridRetrieve, isTrivialPrompt } from '../lib/retriever.mjs';
 import { startMemorySidecar } from '../sidecars/memory/main.mjs';
 import { readClientScript, renderMemoryUiHtml } from '../sidecars/memory/ui/app.mjs';
 
@@ -976,4 +978,73 @@ test('Round-2 B7 & NB1: UI requires hashes on mutations, protects conflicted ori
   assert.equal(renewExtractionLease(sidecar.workflowDb, 'conv-exp', jobExp.lease_token), false);
   assert.throws(() => assertExtractionLease(sidecar.workflowDb, 'conv-exp', jobExp.lease_token), err => err.code === 'ELEASELOST');
   assert.equal(markExtractionCommitted(sidecar.workflowDb, 'conv-exp', 1, 1, { leaseToken: jobExp.lease_token }).committed, false);
+});
+
+test('Fixed auto UX removes 2A/2B copy, tightens extraction quality gates, blocks plugin_data roots, and filters numbered confirmations', async t => {
+  // 1. Zero 2A/2B or modePill copy in UI, plugin manifest, and MCP descriptions
+  for (const mode of ['aux', 'full']) {
+    const html = renderMemoryUiHtml({ mode, version: '0.1.0' });
+    assert.doesNotMatch(html, /\b2A\b|\b2B\b|modePill|sWriteMode/i, `Found legacy 2A/2B UI reference in mode=${mode}`);
+  }
+  const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+  assert.doesNotMatch(fs.readFileSync(path.join(repoRoot, 'plugin.json'), 'utf8'), /\b2A\b|\b2B\b/i);
+  assert.doesNotMatch(fs.readFileSync(path.join(repoRoot, 'scripts', 'mcp-server.mjs'), 'utf8'), /\b2A\b|\b2B\b/i);
+
+  // 2. Extraction quality gates: drop importance < 3 and cap to maxPerBatch = 3 (highest importance first)
+  const filtered = validateExtractedMemories({
+    memories: [
+      { scope: 'global', type: 'feedback', title: '极碎条目1', body: '这是一条低重要度的临时小调整记录。', importance: 1, confidence: 0.9 },
+      { scope: 'global', type: 'project', title: '极碎条目2', body: '这是一条重要度为2的单次合入里程碑。', importance: 2, confidence: 0.95 },
+      { scope: 'global', type: 'project', title: '重要条目A', body: '这是一条重要度为3的长期有效约束。', importance: 3, confidence: 0.8 },
+      { scope: 'global', type: 'dead_end', title: '重要条目B', body: '这是一条重要度为5的关键排坑根因。', importance: 5, confidence: 0.9 },
+      { scope: 'global', type: 'user', title: '重要条目C', body: '这是一条重要度为4的核心长期偏好。', importance: 4, confidence: 0.85 },
+      { scope: 'global', type: 'reference', title: '重要条目D', body: '这是一条重要度为3的外部入口记录。', importance: 3, confidence: 0.9 },
+    ],
+  }, { minImportance: 3, maxPerBatch: 3 });
+  assert.equal(filtered.length, 3);
+  assert.deepEqual(filtered.map(m => m.title), ['重要条目B', '重要条目C', '重要条目D']);
+
+  const onlyLow = validateExtractedMemories({
+    memories: [
+      { scope: 'global', type: 'feedback', title: '低分卡1', body: '这是一条低重要度的临时小调整记录。', importance: 1, confidence: 0.9 },
+      { scope: 'global', type: 'project', title: '低分卡2', body: '这是一条重要度为2的单次合入里程碑。', importance: 2, confidence: 0.95 },
+    ],
+  }, { minImportance: 3, maxPerBatch: 3 });
+  assert.equal(onlyLow.length, 0, 'Items below minImportance must be dropped even when under maxPerBatch');
+
+  // 3. Wider summary (480 chars) & explicit-first priority in extraction payload
+  const { paths, config, searchDb, workflowDb } = makeTempEnv(t);
+  const longBody = 'HEAD_PART_'.padEnd(200, '甲') + 'TAIL_MARKER_AT_350_' + '乙'.repeat(200);
+  await commitSaveCard({
+    paths, searchDb, workflowDb,
+    payload: { scope: 'global', type: 'user', title: '综合显式汇总卡', body: longBody, source: 'explicit', importance: 5 },
+  });
+  const trPath = path.join(paths.dataDir, 'wide.jsonl');
+  fs.writeFileSync(trPath, JSON.stringify({ step_index: 0, source: 'USER_EXPLICIT', type: 'USER_INPUT', status: 'DONE', content: '核对一下综合信息是否已经记录' }) + '\n', 'utf8');
+  enqueueExtractionJob(workflowDb, { conversationId: 'conv-wide', transcriptPath: trPath, targetStep: 0 });
+  const job = claimNextExtractionJob(workflowDb, { workerId: 'w-wide' });
+  let capturedSummary = '';
+  await processExtractionJob({
+    paths, config, searchDb, workflowDb, embedder: null, job,
+    llmClient: {
+      invokeJson: async ({ payload }) => {
+        capturedSummary = payload.existing_memories[0]?.summary || '';
+        return { json: { memories: [] }, model: 'mock', transport: 'mock' };
+      },
+    },
+  });
+  assert.match(capturedSummary, /TAIL_MARKER_AT_350_/, 'Extractor must see >160 chars of explicit summary cards');
+
+  // 4. Reject sibling plugin_data & plugins directories as project roots
+  const fakeHome = os.homedir();
+  assert.equal(resolveProjectIdentity(path.join(fakeHome, '.gemini', 'antigravity', 'plugin_data', 'fy1-agy-retitle', 'worker-cwd')), null);
+  assert.equal(resolveProjectIdentity(path.join(fakeHome, '.gemini', 'config', 'plugins', 'some-other-plugin')), null);
+
+  // 5. Short numbered confirmation replies are trivial; substantive short queries are NOT
+  assert.equal(isTrivialPrompt('1. 是\n2. 我来筛选'), true);
+  assert.equal(isTrivialPrompt('1. 可以\n2. 按推荐'), true);
+  assert.equal(isTrivialPrompt('1. A\n2. B'), true);
+  assert.equal(isTrivialPrompt('显卡型号'), false);
+  assert.equal(isTrivialPrompt('foo-bar'), false);
+  assert.equal(isTrivialPrompt('PowerShell 5.1 怎么检查 $LASTEXITCODE'), false);
 });

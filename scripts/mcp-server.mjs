@@ -85,7 +85,7 @@ const TOOLS = [
   },
   {
     name: 'memory_status',
-    description: 'Inspect Fy1 Memory health: Sidecar status, local ONNX model readiness, card counts, write mode (2A/2B), and extraction queue.',
+    description: 'Inspect Fy1 Memory health: Sidecar status, local ONNX model readiness, card counts, and background extraction queue.',
     inputSchema: {
       type: 'object',
       properties: {},
