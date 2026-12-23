@@ -90,6 +90,22 @@
     }[ch]));
   }
 
+  function formatDateTime(isoStr) {
+    const raw = String(isoStr || '').trim();
+    if (!raw) return '';
+    const d = new Date(raw);
+    if (Number.isNaN(d.getTime())) return raw;
+    const pad = n => String(n).padStart(2, '0');
+    return (
+      d.getFullYear() + '-' +
+      pad(d.getMonth() + 1) + '-' +
+      pad(d.getDate()) + ' ' +
+      pad(d.getHours()) + ':' +
+      pad(d.getMinutes()) + ':' +
+      pad(d.getSeconds())
+    );
+  }
+
   let toastTimer = null;
   function showToast(msg) {
     const el = document.getElementById('toast');
@@ -344,7 +360,7 @@
             checkboxHtml +
             '<div class="card-title">' + esc(c.title) + '</div>' +
           '</div>' +
-          '<span class="muted mono">' + esc(String(c.updated_at || '').slice(0, 10)) + '</span>' +
+          '<span class="muted mono" style="white-space:nowrap;flex:none;" title="' + esc(c.updated_at || '') + '">' + esc(formatDateTime(c.updated_at)) + '</span>' +
         '</div>' +
         '<div class="card-meta">' +
           '<span class="tag">' + esc(c.scope === 'project' ? ('项目:' + c.project_key) : '全局') + '</span>' +
@@ -756,7 +772,7 @@
         : inj.map(item => {
             const fullCard = (snap.cards || []).find(c => c.id === item.card_id);
             if (fullCard) return renderCardItem(fullCard, { score: item.score, channel: item.channel });
-            return '<div class="card"><div class="card-title">' + esc(item.title || item.card_id) + '</div><div class="muted mono">' + esc(item.channel) + ' | ' + esc(item.injected_at) + '</div></div>';
+            return '<div class="card"><div class="card-title">' + esc(item.title || item.card_id) + '</div><div class="muted mono">' + esc(item.channel) + ' | ' + esc(formatDateTime(item.injected_at)) + '</div></div>';
           }).join(''));
     bindBannerActions(root);
     bindCardActions(root);
@@ -877,7 +893,7 @@
         '<div class="card-title">近期 Dreaming 历史</div>' +
         (runs.length === 0
           ? '<div class="empty">尚未运行过 Dreaming.</div>'
-          : runs.map(r => '<div style="padding:8px 0;border-bottom:1px solid var(--fm-border);"><div class="mono">' + esc(r.started_at) + ' | ' + esc(r.status) + '</div><div class="muted" style="font-size:11.5px;">' + esc(r.summary_json) + '</div></div>').join('')) +
+          : runs.map(r => '<div style="padding:8px 0;border-bottom:1px solid var(--fm-border);"><div class="mono">' + esc(formatDateTime(r.started_at)) + ' | ' + esc(r.status) + '</div><div class="muted" style="font-size:11.5px;">' + esc(r.summary_json) + '</div></div>').join('')) +
       '</div>';
 
     bindBannerActions(root);

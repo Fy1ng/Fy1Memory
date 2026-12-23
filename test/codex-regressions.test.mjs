@@ -1371,6 +1371,8 @@ test('UI renders Chinese category filters & batch controls and Sidecar batch end
   const uiClientJs = readClientScript();
   assert.doesNotMatch(uiClientJs, /(?<![.\w$])confirm\s*\(/, 'UI must NEVER call native window.confirm() which sandboxed Sidecar iframes block');
   assert.doesNotMatch(uiClientJs, /window\.confirm\s*\(/, 'UI must NEVER call window.confirm()');
+  assert.match(uiClientJs, /function formatDateTime\(/, 'UI must format timestamps down to seconds');
+  assert.doesNotMatch(uiClientJs, /updated_at[\s\S]{0,20}\.slice\(0,\s*10\)/, 'Card timestamp must not truncate to YYYY-MM-DD only');
 
   // 2. Verify Sidecar /api/cards/batch-status & /api/cards/batch-delete HTTP contracts
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fy1-batch-'));
