@@ -1090,6 +1090,9 @@
             '<input type="text" id="sProxyUrl" style="width:100%;" value="' + esc(emb.proxyUrl ?? 'auto') + '" />' +
           '</div>' +
         '</div>' +
+        '<div class="form-row"><label>本地 ONNX 推理线程上限 (1-32, 默认 4 线程静音防满载)</label>' +
+          '<input type="number" id="sNumThreads" min="1" max="32" step="1" style="width:100%;" value="' + esc(emb.numThreads ?? 4) + '" />' +
+        '</div>' +
         '<div class="form-row"><label>隐私排除项目 (每行一个项目路径或 project_key, 名单内不跑后台提炼)</label>' +
           '<textarea id="sExcluded" rows="3">' + esc((cfg.privacy?.excludedProjects || []).join('\n')) + '</textarea>' +
         '</div>' +
@@ -1133,6 +1136,7 @@
           embedding: {
             hfEndpoint: root.querySelector('#sHfEndpoint').value.trim(),
             proxyUrl: root.querySelector('#sProxyUrl').value.trim(),
+            numThreads: Math.max(1, Math.min(32, Math.trunc(Number(root.querySelector('#sNumThreads').value) || 4))),
           },
           privacy: { excludedProjects: excluded },
         });

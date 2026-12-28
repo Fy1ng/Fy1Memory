@@ -9,7 +9,7 @@ import {
   commitTransitionCardStatus,
   reconcileIndexFromMarkdown,
 } from '../lib/commit.mjs';
-import { ensureConfigFile, saveConfigPatch } from '../lib/config.mjs';
+import { DEFAULT_CONFIG, ensureConfigFile, loadConfig, saveConfigPatch, validateConfig } from '../lib/config.mjs';
 import {
   getCardById,
   openSearchIndexDb,
@@ -17,7 +17,7 @@ import {
   suppressSqliteWarning,
   updateCardEmbedding,
 } from '../lib/db.mjs';
-import { l2Normalize } from '../lib/embedder.mjs';
+import { DEFAULT_ONNX_NUM_THREADS, LocalOnnxEmbedder, l2Normalize, resolveOnnxThreadOptions } from '../lib/embedder.mjs';
 import { parseCardMarkdown, serializeCardMarkdown } from '../lib/markdown-store.mjs';
 import { ensureDataLayout, layoutPaths, resolveProjectIdentity } from '../lib/paths.mjs';
 import { hybridRetrieve } from '../lib/retriever.mjs';
@@ -228,4 +228,52 @@ test('Commit idempotency, optimistic concurrency, Mode 2A/2B, manual protection,
   await commitDeleteCardPermanently({ paths, searchDb: rebuiltDb, workflowDb, id: r2b.card.id });
   assert.equal(fs.existsSync(targetPath), false);
   assert.equal(getCardById(rebuiltDb, r2b.card.id), null);
+});
+
+test('ONNX embedding numThreads defaults to 4, enforces integer bounds [1..32], and resolves session_options', t => {
+  const { paths } = makeTempEnv(t);
+
+  assert.equal(DEFAULT_CONFIG.embedding.numThreads, 4);
+  assert.equal(DEFAULT_ONNX_NUM_THREADS, 4);
+
+  // Legacy config.json without embedding.numThreads inherits 4 cleanly
+  const legacy = JSON.parse(fs.readFileSync(paths.configPath, 'utf8'));
+  delete legacy.embedding.numThreads;
+  fs.writeFileSync(paths.configPath, JSON.stringify(legacy, null, 2), 'utf8');
+  const loaded = loadConfig(paths.configPath);
+  assert.equal(loaded.embedding.numThreads, 4);
+  assert.equal(loaded._configError, undefined);
+
+  // Valid bounds persist and resolve to exact intraOpNumThreads + interOpNumThreads=1
+  for (const valid of [1, 4, 32]) {
+    const saved = saveConfigPatch(paths.configPath, { embedding: { numThreads: valid } });
+    assert.equal(saved.embedding.numThreads, valid);
+    assert.deepEqual(resolveOnnxThreadOptions(saved.embedding), {
+      intraOpNumThreads: valid,
+      interOpNumThreads: 1,
+    });
+  }
+
+  // Invalid bounds (0, negative, float, >32, string) must fail validation explicitly
+  for (const bad of [0, -2, 2.5, 33, '4', null, Number.NaN]) {
+    const candidate = structuredClone(DEFAULT_CONFIG);
+    candidate.embedding.numThreads = bad;
+    assert.throws(
+      () => validateConfig(candidate),
+      /embedding\.numThreads must be an integer between 1 and 32/,
+      `Expected validation error for numThreads=${String(bad)}`,
+    );
+    assert.deepEqual(resolveOnnxThreadOptions({ numThreads: bad }), {
+      intraOpNumThreads: 4,
+      interOpNumThreads: 1,
+    });
+  }
+
+  // LocalOnnxEmbedder exposes configured numThreads in status()
+  const emb = new LocalOnnxEmbedder({
+    modelsDir: paths.modelsDir,
+    embeddingConfig: { enabled: true, numThreads: 4 },
+  });
+  assert.equal(emb.numThreads, 4);
+  assert.equal(emb.status().numThreads, 4);
 });

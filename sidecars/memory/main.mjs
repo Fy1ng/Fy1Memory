@@ -533,9 +533,14 @@ export async function startMemorySidecar({ standalonePort = null, dataDirOverrid
       actor: 'user',
     }),
     '/api/settings/save': async data => {
+      const prevThreads = embedder.appliedNumThreads;
+      const wasReady = embedder.isReady();
       const next = saveConfigPatch(paths.configPath, data || {});
       config = next;
       embedder.config = next.embedding;
+      if (wasReady && prevThreads && prevThreads !== embedder.numThreads) {
+        void embedder.dispose().then(() => embedder.warmup());
+      }
       return { ok: true, config: next };
     },
     '/api/dream/run': async () => {
