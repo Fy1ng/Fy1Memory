@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
+import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
+import { PassThrough } from 'node:stream';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { commitSaveCard } from '../lib/commit.mjs';
@@ -17,6 +19,7 @@ import {
   processExtractionJob,
 } from '../lib/extractor.mjs';
 import { callSidecarIpc, createInternalIpcServer } from '../lib/ipc.mjs';
+import { AgyAcpClient, MemoryLlmClient, callAgyPrint } from '../lib/llm-client.mjs';
 import { atomicWriteJson } from '../lib/lock.mjs';
 import { ensureDataLayout, layoutPaths } from '../lib/paths.mjs';
 import { containsPromptInjection, redactSecrets } from '../lib/redactor.mjs';
@@ -353,4 +356,114 @@ test('Standalone Sidecar + MCP stdio server work end-to-end across save, search,
   });
   const forgetJson = JSON.parse(forgot.result.content[0].text);
   assert.equal(forgetJson.card.status, 'archived');
+});
+
+test('AgyAcpClient spawns agy acp with persistent isolated --gemini-dir and disables default customizations without altering agy -p', async t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fy1-acp-iso-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+
+  // 1. ensureDataLayout initializes persistent <dataDir>/acp-gemini-dir
+  const layoutDir = path.join(dir, 'layout-check');
+  const layoutP = layoutPaths(layoutDir);
+  assert.equal(layoutP.acpGeminiDir, path.join(path.resolve(layoutDir), 'acp-gemini-dir'));
+  ensureDataLayout(layoutP);
+  assert.equal(fs.statSync(layoutP.acpGeminiDir).isDirectory(), true);
+
+  // MemoryLlmClient wires paths.acpGeminiDir to its default AgyAcpClient
+  const defaultFacade = new MemoryLlmClient({ paths: layoutP });
+  assert.equal(defaultFacade.acpClient.acpGeminiDir, layoutP.acpGeminiDir);
+
+  // 2. AgyAcpClient creates acp-gemini-dir on startup even if ensureDataLayout was not run yet,
+  //    and passes exact isolation flags to spawnFn
+  const runDir = path.join(dir, 'spawn-check');
+  const paths = layoutPaths(runDir);
+  assert.equal(fs.existsSync(paths.acpGeminiDir), false);
+
+  const spawned = [];
+  const fakeSpawn = (bin, args, opts) => {
+    spawned.push({ bin, args, opts });
+    const child = new EventEmitter();
+    child.pid = 43210;
+    child.killed = false;
+    child.exitCode = null;
+    child.stdin = new PassThrough();
+    child.stdout = new PassThrough();
+    child.stderr = new PassThrough();
+    child.kill = () => {
+      child.killed = true;
+      child.exitCode = 0;
+      child.emit('exit', 0, null);
+    };
+
+    let buf = '';
+    let sessSeq = 0;
+    child.stdin.on('data', chunk => {
+      buf += chunk.toString('utf8');
+      const lines = buf.split(/\r?\n/);
+      buf = lines.pop();
+      for (const line of lines) {
+        if (!line.trim()) continue;
+        const req = JSON.parse(line);
+        if (req.method === 'initialize') {
+          child.stdout.write(`${JSON.stringify({ jsonrpc: '2.0', id: req.id, result: { protocolVersion: 1 } })}\n`);
+        } else if (req.method === 'session/new') {
+          child.stdout.write(`${JSON.stringify({ jsonrpc: '2.0', id: req.id, result: { sessionId: `sess_${++sessSeq}` } })}\n`);
+        } else if (req.method === 'session/set_model') {
+          child.stdout.write(`${JSON.stringify({ jsonrpc: '2.0', id: req.id, result: { ok: true } })}\n`);
+        } else if (req.method === 'session/prompt') {
+          child.stdout.write(`${JSON.stringify({
+            jsonrpc: '2.0',
+            method: 'session/update',
+            params: {
+              sessionId: req.params.sessionId,
+              update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: '{"memories":[]}' } },
+            },
+          })}\n`);
+          child.stdout.write(`${JSON.stringify({ jsonrpc: '2.0', id: req.id, result: { stopReason: 'end_turn', usage: { totalTokens: 12 } } })}\n`);
+        } else if (req.method === 'session/close') {
+          child.stdout.write(`${JSON.stringify({ jsonrpc: '2.0', id: req.id, result: { ok: true } })}\n`);
+        }
+      }
+    });
+    return child;
+  };
+
+  const client = new AgyAcpClient({
+    workerCwd: paths.workerCwd,
+    acpGeminiDir: paths.acpGeminiDir,
+    binary: 'fake-agy-bin',
+    spawnFn: fakeSpawn,
+  });
+  t.after(async () => { await client.close(); });
+
+  const out = await client.call({
+    model: 'gemini-helium-medium',
+    systemPrompt: 'return empty memories',
+    payload: { conversation_slice: [] },
+    timeoutMs: 10000,
+  });
+  assert.deepEqual(out.json, { memories: [] });
+  assert.equal(out.transport, 'acp');
+  assert.equal(spawned.length, 1);
+  assert.equal(spawned[0].bin, 'fake-agy-bin');
+  assert.deepEqual(spawned[0].args, [
+    'acp',
+    '--gemini-dir',
+    paths.acpGeminiDir,
+    '--include-default-customizations=false',
+  ]);
+  assert.equal(spawned[0].opts.cwd, paths.workerCwd);
+  assert.equal(spawned[0].opts.env.FY1_MEMORY_WORKER, '1');
+  assert.equal(spawned[0].opts.windowsHide, true);
+  assert.equal(fs.statSync(paths.acpGeminiDir).isDirectory(), true);
+
+  // 3. Fail-closed: AgyAcpClient refuses to spawn unisolated when missing workerCwd/acpGeminiDir
+  const missingClient = new AgyAcpClient({ binary: 'fake-agy-bin', spawnFn: fakeSpawn });
+  await assert.rejects(() => missingClient.ensureStarted(), /acpGeminiDir/);
+  assert.equal(spawned.length, 1);
+
+  // 4. Fallback callAgyPrint stays untouched (must NOT receive --gemini-dir or --include-default-customizations)
+  const printSrc = callAgyPrint.toString();
+  assert.doesNotMatch(printSrc, /--gemini-dir/);
+  assert.doesNotMatch(printSrc, /--include-default-customizations/);
 });
