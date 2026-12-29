@@ -3,7 +3,40 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "Local-first Antigravity 2.0 cross-session memory plugin: Markdown SSOT, SQLite FTS5 + Qwen3-Embedding-0.6B ONNX hybrid recall, Mode 2A/2B extraction & Dreaming via Antigravity quota, and native Sidecar Web UI.",
+  "description": "Local-first cross-session long-term memory MCP server and Antigravity 2.0 plugin: Markdown SSOT, SQLite FTS5 + Qwen3-Embedding-0.6B ONNX hybrid recall, automatic background extraction & Dreaming, and native Sidecar Web UI.",
+  "license": "MIT",
+  "author": {
+    "name": "Fy1ng",
+    "url": "https://github.com/Fy1ng"
+  },
+  "homepage": "https://github.com/Fy1ng/Fy1Memory#readme",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Fy1ng/Fy1Memory.git"
+  },
+  "bugs": {
+    "url": "https://github.com/Fy1ng/Fy1Memory/issues"
+  },
+  "keywords": [
+    "mcp",
+    "mcp-server",
+    "model-context-protocol",
+    "agent-memory",
+    "long-term-memory",
+    "antigravity",
+    "antigravity-plugin",
+    "claude-code",
+    "cursor",
+    "codex",
+    "agent-skill",
+    "markdown",
+    "sqlite-fts5",
+    "onnx",
+    "qwen3-embedding",
+    "hybrid-search",
+    "local-first",
+    "rag"
+  ],
   "engines": {
     "node": ">=22.18.0"
   },

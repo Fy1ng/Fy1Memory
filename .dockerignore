@@ -1,0 +1,14 @@
+.git
+.github
+node_modules
+test
+.runtime
+*.log
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+secrets.json
+.env
+.env.*
+dist
+coverage

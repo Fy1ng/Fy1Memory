@@ -328,6 +328,26 @@ test('Standalone Sidecar + MCP stdio server work end-to-end across save, search,
   assert.equal(init.result.serverInfo.name, 'fy1-memory');
   const tools = await rpc('tools/list');
   assert.equal(tools.result.tools.length, 4);
+  const byName = new Map(tools.result.tools.map(tool => [tool.name, tool]));
+  assert.equal(byName.get('memory_search').annotations.readOnlyHint, true);
+  assert.equal(byName.get('memory_status').annotations.readOnlyHint, true);
+  assert.equal(byName.get('memory_save').annotations.readOnlyHint, false);
+  assert.equal(byName.get('memory_forget').annotations.destructiveHint, false);
+  for (const tool of tools.result.tools) {
+    assert.ok(typeof tool.title === 'string' && tool.title.length > 0);
+    assert.equal(tool.annotations.openWorldHint, false);
+  }
+
+  // Validate discovery manifests (Official MCP Registry server.json, Glama, portable SKILL.md, llms.txt)
+  const serverJson = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, 'server.json'), 'utf8'));
+  assert.match(serverJson.name, /^[a-zA-Z0-9.-]+\/[a-zA-Z0-9._-]+$/);
+  assert.ok(serverJson.description.length >= 1 && serverJson.description.length <= 100);
+  assert.equal(serverJson.repository.source, 'github');
+  const glamaJson = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, 'glama.json'), 'utf8'));
+  assert.deepEqual(glamaJson.maintainers, ['Fy1ng']);
+  const skillMd = fs.readFileSync(path.join(REPO_ROOT, 'skills', 'fy1-memory', 'SKILL.md'), 'utf8');
+  assert.match(skillMd, /^---\r?\nname:\s*fy1-memory\r?\ndescription:/);
+  assert.equal(fs.existsSync(path.join(REPO_ROOT, 'llms.txt')), true);
 
   // Project save without workspace_path from disallowed/ambiguous path fails cleanly or saves when given workspace
   const saved = await rpc('tools/call', {

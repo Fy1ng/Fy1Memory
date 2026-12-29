@@ -1,0 +1,42 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.Fy1ng/fy1-memory",
+  "title": "Fy1 Memory",
+  "description": "Local-first Markdown, SQLite FTS5, and ONNX hybrid memory MCP server for coding agents.",
+  "version": "0.1.0",
+  "websiteUrl": "https://github.com/Fy1ng/Fy1Memory#mcp-server-setup",
+  "repository": {
+    "url": "https://github.com/Fy1ng/Fy1Memory",
+    "source": "github",
+    "id": "1515917886"
+  },
+  "_meta": {
+    "io.modelcontextprotocol.registry/publisher-provided": {
+      "license": "MIT",
+      "runtime": "nodejs >= 22.18.0",
+      "transports": ["stdio"],
+      "tools": [
+        "memory_save",
+        "memory_search",
+        "memory_forget",
+        "memory_status"
+      ],
+      "storage": [
+        "markdown-ssot",
+        "sqlite-fts5-bm25",
+        "qwen3-embedding-0.6b-onnx"
+      ],
+      "compatibleClients": [
+        "antigravity",
+        "claude-code",
+        "claude-desktop",
+        "cursor",
+        "windsurf",
+        "codex-cli",
+        "gemini-cli",
+        "cline",
+        "zed"
+      ]
+    }
+  }
+}

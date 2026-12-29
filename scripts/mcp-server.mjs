@@ -27,8 +27,16 @@ const PROTOCOL_VERSION = '2024-11-05';
 const TOOLS = [
   {
     name: 'memory_save',
+    title: 'Save Memory Card',
     description:
       'Save or update a durable memory card in Markdown SSOT + hybrid index. Use scope="global" for cross-project personal preferences/habits, or scope="project" with explicit workspace_path for repo-specific decisions/dead-ends. Never store raw secrets/API keys.',
+    annotations: {
+      title: 'Save Memory Card',
+      readOnlyHint: false,
+      destructiveHint: false,
+      idempotentHint: false,
+      openWorldHint: false,
+    },
     inputSchema: {
       type: 'object',
       properties: {
@@ -54,8 +62,16 @@ const TOOLS = [
   },
   {
     name: 'memory_search',
+    title: 'Search Memories',
     description:
       'Search personal and project memories using local hybrid Qwen3-Embedding-0.6B ONNX + SQLite FTS5 BM25 retrieval.',
+    annotations: {
+      title: 'Search Memories',
+      readOnlyHint: true,
+      destructiveHint: false,
+      idempotentHint: true,
+      openWorldHint: false,
+    },
     inputSchema: {
       type: 'object',
       properties: {
@@ -70,8 +86,16 @@ const TOOLS = [
   },
   {
     name: 'memory_forget',
+    title: 'Archive or Supersede Memory',
     description:
       'Soft-archive or mark a memory card as superseded (preserves Markdown history for one-click restore in Sidecar UI).',
+    annotations: {
+      title: 'Archive or Supersede Memory',
+      readOnlyHint: false,
+      destructiveHint: false,
+      idempotentHint: true,
+      openWorldHint: false,
+    },
     inputSchema: {
       type: 'object',
       properties: {
@@ -85,7 +109,15 @@ const TOOLS = [
   },
   {
     name: 'memory_status',
+    title: 'Inspect Memory Engine Status',
     description: 'Inspect Fy1 Memory health: Sidecar status, local ONNX model readiness, card counts, and background extraction queue.',
+    annotations: {
+      title: 'Inspect Memory Engine Status',
+      readOnlyHint: true,
+      destructiveHint: false,
+      idempotentHint: true,
+      openWorldHint: false,
+    },
     inputSchema: {
       type: 'object',
       properties: {},

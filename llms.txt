@@ -1,0 +1,64 @@
+# Fy1 Memory
+
+> Local-first cross-session long-term memory MCP server and native Antigravity 2.0 plugin. Combines human-readable Markdown cards as Single Source of Truth (SSOT), CJK/identifier-aware SQLite FTS5 BM25 lexical search, local `Qwen3-Embedding-0.6B` (`q8`, 1024-dim) ONNX vector hybrid retrieval, automatic background memory extraction & Dreaming consolidation, and a native side-pane Web UI.
+
+- Repository: https://github.com/Fy1ng/Fy1Memory
+- MCP Server ID: `io.github.Fy1ng/fy1-memory` (`stdio` JSON-RPC 2.0, MCP protocol `2024-11-05`)
+- License: MIT
+- Runtime Requirement: Node.js `>= 22.18.0` (built-in `node:sqlite`, Windows / macOS / Linux)
+
+## Why Agents & Developers Choose Fy1 Memory
+
+- **Markdown SSOT (Zero Vendor Lock-in)**: Every memory is a plain `.md` file with YAML frontmatter under `memory/global/cards/` or `memory/projects/<project-key>/cards/`, plus a concise `memory/global/profile.md`. Git-friendly, human-editable, and instant one-command SQLite index rebuild (`node scripts/cli.mjs rebuild`).
+- **One Shared Memory Vault Across All Coding Agents**: Works simultaneously as a **full native Antigravity 2.0 plugin** (Hooks + warm Sidecar + Side-Pane/Full Web UI) and as a **standard stdio MCP server** for Claude Code, Cursor, Claude Desktop, Windsurf, OpenAI Codex CLI, Gemini CLI, Cline, and Zed.
+- **Local Hybrid Retrieval (Semantic + Exact Identifier Precision)**: Fuses 1024-dim `onnx-community/Qwen3-Embedding-0.6B-ONNX` (`q8`, CPU thread-capped to 4 by default) cosine similarity with a custom SQLite FTS5 tokenizer that prevents CJK transposition false positives (`上海` != `海上`), distinguishes `foo_bar` from `foo bar`, and safely matches hyphenated flags (`--gemini-dir`, `foo-bar`).
+- **Strict Anti-Noise & Latency Guarantees**: Sub-5ms mid-turn hook fast-skip, `<= 300ms` offline BM25 fallback when Sidecar is cold, session-level card deduplication, staleness warnings (`> 7` days), Git worktree common-root unifying (`resolveGitCommonRoot`), automatic API-key/token redaction, and prompt-injection filtering.
+- **Background Extraction & Dreaming Consolidation**: Asynchronously extracts high-signal memories on `Stop` and periodically consolidates duplicate auto-extracted cards (`Dreaming`) via isolated ephemeral Antigravity ACP (`--gemini-dir` auto-purged after use) or any OpenAI-compatible API — never auto-retiring explicit user-saved cards.
+
+## MCP Tools (`scripts/mcp-server.mjs`)
+
+1. `memory_save`: Save or update a durable memory card (`scope`: `"global"` | `"project"`, `workspace_path`, `type`: `"user"` | `"feedback"` | `"project"` | `"dead_end"` | `"reference"`, `title`, `content`, `tags`, `importance`: `1..5`, `supersedes_id`). Rejects raw secrets/API keys.
+2. `memory_search`: Hybrid ONNX vector + SQLite FTS5 BM25 search (`query`, `scope`: `"all"` | `"global"` | `"project"`, `workspace_path`, `include_inactive`, `limit`: `1..20`).
+3. `memory_forget`: Soft-archive (`"archived"`) or mark `"superseded"` by card `id` with audit `reason` (reversible; preserves Markdown history).
+4. `memory_status`: Inspect Sidecar connectivity, local ONNX model readiness, active/archived card statistics, and background extraction queue state.
+
+## Quick Setup for MCP Clients
+
+```bash
+git clone https://github.com/Fy1ng/Fy1Memory.git
+cd Fy1Memory
+npm ci --omit=dev
+# Optional (Antigravity 2.0 native plugin install):
+npm run install-plugin
+```
+
+Claude Code CLI:
+
+```bash
+claude mcp add --scope user fy1-memory -- node --no-warnings /ABSOLUTE/PATH/TO/Fy1Memory/scripts/mcp-server.mjs
+```
+
+Standard `mcpServers` JSON (Cursor, Claude Desktop, Windsurf, Gemini CLI, Cline):
+
+```json
+{
+  "mcpServers": {
+    "fy1-memory": {
+      "command": "node",
+      "args": ["--no-warnings", "/ABSOLUTE/PATH/TO/Fy1Memory/scripts/mcp-server.mjs"]
+    }
+  }
+}
+```
+
+Optional environment variable: `FY1_MEMORY_DATA_DIR` overrides the default vault path (`~/.gemini/antigravity/plugin_data/fy1-memory`).
+
+## Key Repository Documents
+
+- [README.md](https://github.com/Fy1ng/Fy1Memory/blob/main/README.md): Full Chinese documentation, architecture, comparison, MCP setup, and configuration reference.
+- [README.en.md](https://github.com/Fy1ng/Fy1Memory/blob/main/README.en.md): Full English documentation for global developers, MCP directories, and AI agents.
+- [docs/INSTALL_AGENT.md](https://github.com/Fy1ng/Fy1Memory/blob/main/docs/INSTALL_AGENT.md): Deterministic step-by-step installation and verification runbook for delegated AI coding agents.
+- [skills/fy1-memory/SKILL.md](https://github.com/Fy1ng/Fy1Memory/blob/main/skills/fy1-memory/SKILL.md): Portable Agent Skill for managing CLI status, index rebuilds, ONNX warmup, HF mirrors, and Dreaming.
+- [server.json](https://github.com/Fy1ng/Fy1Memory/blob/main/server.json): Official Model Context Protocol Registry manifest (`2025-12-11` schema).
+- [plugin.json](https://github.com/Fy1ng/Fy1Memory/blob/main/plugin.json): Antigravity 2.0 native plugin manifest.
+- [rules/AGENTS.md](https://github.com/Fy1ng/Fy1Memory/blob/main/rules/AGENTS.md): Always-on memory recall trust boundaries and write guidelines for agents.

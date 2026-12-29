@@ -8,6 +8,8 @@
     "name": "Fy1ng",
     "url": "https://github.com/Fy1ng"
   },
+  "homepage": "https://github.com/Fy1ng/Fy1Memory",
+  "repository": "https://github.com/Fy1ng/Fy1Memory",
   "suggestedPrompts": [
     "检查 Fy1 Memory 的运行状态、本地向量模型与记忆库统计",
     "检索关于当前项目的历史决策与踩坑记忆",
