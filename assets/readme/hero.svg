@@ -1,0 +1,145 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="450" viewBox="0 0 1200 450" role="img" aria-labelledby="title desc">
+  <title id="title">Fy1 Memory — 本地优先跨会话长期记忆引擎</title>
+  <desc id="desc">面向 Antigravity 2.0 与各类 MCP 编程智能体的本地长期记忆插件与 MCP Server：以人类可读的 Markdown 卡片为单一真源，结合本地 Qwen3-Embedding-0.6B ONNX 向量与代码级 SQLite FTS5 混合召回、后台自动提炼与 Dreaming 去重整理，以及原生可视化记忆管理面板。</desc>
+  <defs>
+    <linearGradient id="memLogoGrad" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#3B82F6"/>
+      <stop offset="100%" stop-color="#8B5CF6"/>
+    </linearGradient>
+    <linearGradient id="memTitleAccent" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#93c5fd"/>
+      <stop offset="100%" stop-color="#c4b5fd"/>
+    </linearGradient>
+  </defs>
+
+  <rect width="1200" height="450" rx="26" fill="#0d0d0f"/>
+  <rect x="1" y="1" width="1198" height="448" rx="25" fill="none" stroke="#292b33" stroke-width="2"/>
+
+  <!-- Left Column: Brand Identity + Value Promise -->
+  <g id="title-block" transform="translate(54 46)">
+    <!-- Mini Fy1 Memory Mark + Eyebrow -->
+    <g transform="translate(0 -2) scale(0.625)">
+      <rect x="4" y="4" width="56" height="56" rx="15" fill="url(#memLogoGrad)"/>
+      <rect x="19" y="16" width="24" height="32" rx="6" fill="none" stroke="#ffffff" stroke-width="3.2"/>
+      <path d="M25 25H37M25 32H37M25 39H32" stroke="#ffffff" stroke-width="3.2" stroke-linecap="round"/>
+      <circle cx="46" cy="18" r="5.5" fill="#FDE047"/>
+    </g>
+    <text x="50" y="26" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', sans-serif" font-size="19" font-weight="600" fill="#9ca3af" letter-spacing="0.3">ANTIGRAVITY 2.0 原生插件 · 跨客户端 MCP 记忆库</text>
+
+    <!-- Main Brand Title: Sibling Bold Fy1 Mark + Memory Wordmark -->
+    <g aria-label="Fy1 Memory">
+      <path d="M10.5 132.8 15.2 99H35.1L36.4 90.2H16.5L19.7 67.3H43.1L44.5 58.4H11.4L1 132.8ZM63.3 130.4 82.5 76.6H73.3L62 111.2C60.8 114.9 59.6 118.6 58.4 122.3C58.4 118.6 58.2 114.9 57.9 111.2L55.4 76.6H46.3L52.4 135.6C50.9 140.4 48 143.8 43.9 143.8C41.7 143.8 39.7 143.3 37.5 142.7L36.2 150.6C39.2 151.7 41.9 152.1 44.6 152.1C54.3 152.1 57.7 146 63.3 130.4ZM96.9 132.8 107.2 59.8 101.3 59.3C98.8 61.6 94 63.8 90.5 64.3L89.9 71.5C92.3 71.4 94.6 71 96.7 70.4L88 132.8Z" fill="#f4f4f6" stroke="#f4f4f6" stroke-width="2.4" stroke-linejoin="round" paint-order="stroke fill"/>
+      <text x="126" y="132" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Inter', sans-serif" font-size="76" font-weight="800" fill="url(#memTitleAccent)" letter-spacing="-1.6">Memory</text>
+    </g>
+
+    <!-- Value Proposition (2 crisp lines) -->
+    <text x="0" y="186" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', sans-serif" font-size="22.5" font-weight="500" fill="#d4d4d8">本地 Markdown 卡片真源 + Qwen3 向量混合召回，</text>
+    <text x="0" y="222" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', sans-serif" font-size="22.5" font-weight="500" fill="#d4d4d8">让所有编程 Agent 记住你的偏好、决策与踩坑。</text>
+
+    <!-- 3 Key Differentiator Pills -->
+    <g transform="translate(0 258)">
+      <rect x="0" y="0" width="166" height="36" rx="10" fill="#181920" stroke="#2d303c" stroke-width="1.3"/>
+      <circle cx="17" cy="18" r="4.5" fill="#10b981"/>
+      <text x="30" y="24" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', sans-serif" font-size="16.5" font-weight="600" fill="#e4e4e7">本地 Markdown</text>
+
+      <rect x="176" y="0" width="174" height="36" rx="10" fill="#181920" stroke="#2d303c" stroke-width="1.3"/>
+      <circle cx="193" cy="18" r="4.5" fill="#3b82f6"/>
+      <text x="206" y="24" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', sans-serif" font-size="16.5" font-weight="600" fill="#e4e4e7">ONNX 混合检索</text>
+
+      <rect x="360" y="0" width="166" height="36" rx="10" fill="#181920" stroke="#2d303c" stroke-width="1.3"/>
+      <circle cx="377" cy="18" r="4.5" fill="#8b5cf6"/>
+      <text x="390" y="24" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', sans-serif" font-size="16.5" font-weight="600" fill="#e4e4e7">多端共享 MCP</text>
+    </g>
+
+    <!-- Bottom Metadata -->
+    <text x="0" y="348" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', sans-serif" font-size="18.5" font-weight="500" fill="#8b909a">Windows · macOS · Linux</text>
+    <circle cx="226" cy="341" r="2.5" fill="#525660"/>
+    <text x="242" y="348" font-family="ui-monospace, SFMono-Regular, 'Cascadia Mono', Menlo, Consolas, monospace" font-size="17.5" font-weight="500" fill="#8b909a">Node.js &gt;= 22.18</text>
+    <circle cx="426" cy="341" r="2.5" fill="#525660"/>
+    <text x="442" y="348" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', sans-serif" font-size="18.5" font-weight="500" fill="#8b909a">MIT</text>
+  </g>
+
+  <!-- Right Column: Real Fy1 Memory Sidecar Web UI + Markdown SSOT Proof -->
+  <g id="memory-ui-proof" transform="translate(604 34)">
+    <rect x="0" y="0" width="546" height="382" rx="18" fill="#14161a" stroke="#2c303d" stroke-width="1.5"/>
+
+    <!-- Topbar (matches sidecars/memory/ui/app.mjs) -->
+    <rect x="1" y="1" width="544" height="46" rx="17" fill="#1c1f26"/>
+    <line x1="1" y1="47" x2="545" y2="47" stroke="#282c38" stroke-width="1.2"/>
+    <circle cx="24" cy="24" r="5" fill="#34d399"/>
+    <text x="38" y="29" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', sans-serif" font-size="17.5" font-weight="700" fill="#f4f4f6">Fy1 Memory</text>
+    <text x="145" y="29" font-family="ui-monospace, SFMono-Regular, 'Cascadia Mono', Menlo, Consolas, monospace" font-size="14" fill="#8b92a2">v0.1.0</text>
+
+    <!-- Vector Ready Pill & MCP Badge -->
+    <rect x="260" y="11" width="186" height="26" rx="13" fill="#0d2e24" stroke="#136a4a" stroke-width="1"/>
+    <circle cx="277" cy="24" r="3.8" fill="#34d399"/>
+    <text x="289" y="29" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', sans-serif" font-size="13.5" font-weight="600" fill="#6ee7b7">向量: Qwen3-0.6B 就绪</text>
+
+    <rect x="454" y="11" width="76" height="26" rx="13" fill="#232038" stroke="#4c3d8f" stroke-width="1"/>
+    <text x="492" y="29" font-family="ui-monospace, SFMono-Regular, 'Cascadia Mono', Menlo, Consolas, monospace" font-size="13.5" font-weight="600" fill="#c4b5fd" text-anchor="middle">MCP × 4</text>
+
+    <!-- Navigation Tabs -->
+    <g transform="translate(18 52)">
+      <text x="8" y="22" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', sans-serif" font-size="15.5" font-weight="700" fill="#f4f4f6">记忆库</text>
+      <rect x="62" y="6" width="28" height="20" rx="10" fill="#1d3557"/>
+      <text x="76" y="21" font-family="ui-monospace, SFMono-Regular, 'Cascadia Mono', Menlo, Consolas, monospace" font-size="13.5" font-weight="700" fill="#93c5fd" text-anchor="middle">28</text>
+      <line x1="4" y1="31" x2="94" y2="31" stroke="#5b9cf6" stroke-width="2.4" stroke-linecap="round"/>
+
+      <text x="122" y="22" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', sans-serif" font-size="15.5" font-weight="500" fill="#8b92a2">当前会话</text>
+      <text x="212" y="22" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', sans-serif" font-size="15.5" font-weight="500" fill="#8b92a2">常驻画像</text>
+      <text x="302" y="22" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', sans-serif" font-size="15.5" font-weight="500" fill="#8b92a2">Dreaming 整理</text>
+    </g>
+    <line x1="1" y1="84" x2="545" y2="84" stroke="#252934" stroke-width="1"/>
+
+    <!-- Hybrid Search Input Bar -->
+    <g transform="translate(18 96)">
+      <rect x="0" y="0" width="510" height="36" rx="8" fill="#20242e" stroke="#364156" stroke-width="1.2"/>
+      <circle cx="19" cy="17" r="5.5" fill="none" stroke="#93c5fd" stroke-width="1.8"/>
+      <line x1="23" y1="21" x2="27" y2="25" stroke="#93c5fd" stroke-width="1.8" stroke-linecap="round"/>
+      <text x="37" y="23" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', sans-serif" font-size="15.5" fill="#e6e9ef">PowerShell 链式命令报错</text>
+      <rect x="374" y="6" width="128" height="24" rx="6" fill="#172554"/>
+      <text x="438" y="22" font-family="ui-monospace, SFMono-Regular, 'Cascadia Mono', Menlo, Consolas, monospace" font-size="13" font-weight="600" fill="#93c5fd" text-anchor="middle">ONNX + FTS5</text>
+    </g>
+
+    <!-- Memory Card 1: Recalled Dead-End Card -->
+    <g transform="translate(18 142)">
+      <rect x="0" y="0" width="510" height="102" rx="11" fill="#1b2230" stroke="#3b66a8" stroke-width="1.4"/>
+      <text x="15" y="27" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', sans-serif" font-size="18" font-weight="700" fill="#f4f4f6">PowerShell 5.1 命令连接与退出码规范</text>
+      <rect x="424" y="10" width="72" height="22" rx="6" fill="#172e4d"/>
+      <text x="460" y="25" font-family="ui-monospace, SFMono-Regular, 'Cascadia Mono', Menlo, Consolas, monospace" font-size="13" font-weight="700" fill="#93c5fd" text-anchor="middle">0.94 命中</text>
+
+      <!-- Taxonomy & Provenance Badges -->
+      <rect x="15" y="38" width="70" height="21" rx="5" fill="#3a2210" stroke="#854d0e" stroke-width="1"/>
+      <text x="50" y="53" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', sans-serif" font-size="13" font-weight="600" fill="#fbbf24" text-anchor="middle">排错踩坑</text>
+
+      <rect x="92" y="38" width="70" height="21" rx="5" fill="#0b3124" stroke="#157352" stroke-width="1"/>
+      <text x="127" y="53" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', sans-serif" font-size="13" font-weight="600" fill="#34d399" text-anchor="middle">显式写入</text>
+
+      <rect x="169" y="38" width="60" height="21" rx="5" fill="#252a34"/>
+      <text x="199" y="53" font-family="ui-monospace, SFMono-Regular, 'Cascadia Mono', Menlo, Consolas, monospace" font-size="13" fill="#cbd5e1" text-anchor="middle">global</text>
+
+      <text x="15" y="84" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', sans-serif" font-size="16" fill="#d4d4d8">不支持 &amp;&amp; 拼接，统一使用分号 ; 配合 $LASTEXITCODE 校验。</text>
+    </g>
+
+    <!-- Memory Card 2: Project Worktree Unified Decision Card -->
+    <g transform="translate(18 254)">
+      <rect x="0" y="0" width="510" height="82" rx="11" fill="#1c1f26" stroke="#2d323f" stroke-width="1.2"/>
+      <text x="15" y="26" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', sans-serif" font-size="17.5" font-weight="700" fill="#e6e9ef">所有同源 Git Worktree 自动共享同一项目记忆池</text>
+
+      <rect x="15" y="38" width="70" height="21" rx="5" fill="#192845" stroke="#2d4f8a" stroke-width="1"/>
+      <text x="50" y="53" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', sans-serif" font-size="13" font-weight="600" fill="#93c5fd" text-anchor="middle">项目决策</text>
+
+      <rect x="92" y="38" width="70" height="21" rx="5" fill="#25223b" stroke="#554499" stroke-width="1"/>
+      <text x="127" y="53" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', sans-serif" font-size="13" font-weight="600" fill="#c4b5fd" text-anchor="middle">自动提炼</text>
+
+      <text x="174" y="54" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', sans-serif" font-size="15" fill="#9aa3b2">主仓与并行分支自动归一 · 可一键回退归档</text>
+    </g>
+
+    <!-- Bottom Markdown SSOT Path Strip -->
+    <g transform="translate(18 346)">
+      <circle cx="8" cy="12" r="4" fill="#fde047"/>
+      <text x="20" y="17" font-family="ui-monospace, SFMono-Regular, 'Cascadia Mono', Menlo, Consolas, monospace" font-size="13.5" fill="#9ca3af">memory/global/cards/mem_20261229_ps51.md</text>
+      <text x="508" y="17" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', sans-serif" font-size="14" font-weight="600" fill="#34d399" text-anchor="end">纯文本真源 · 随时可重建</text>
+    </g>
+  </g>
+</svg>

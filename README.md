@@ -1,21 +1,19 @@
 <p align="center">
-  <img src="assets/logo.svg" width="84" height="84" alt="Fy1 Memory Logo">
+  <img src="assets/readme/hero.svg" width="100%" alt="Fy1 Memory: 面向 Antigravity 2.0 与各类 MCP 编程智能体的本地跨会话长期记忆引擎。以人类可读 Markdown 卡片为单一真源，结合本地 Qwen3-0.6B ONNX 向量与代码级 SQLite FTS5 混合召回、后台无感提炼与 Dreaming 整理，以及原生侧边栏管理面板。">
 </p>
 
-<h1 align="center">Fy1 Memory</h1>
-
 <p align="center">
-  <strong>面向 AI 编程智能体的本地优先跨会话长期记忆引擎（MCP Server + Antigravity 2.0 原生插件）</strong><br>
-  人类可读 Markdown 单一真源 · SQLite FTS5 + 本地 Qwen3-Embedding-0.6B ONNX 混合召回 · 后台无感提炼与 Dreaming 整理 · 原生侧边栏管理面板
+  给 <strong>Antigravity 2.0</strong> 和你本机所有 MCP 编程助手共用的本地长期记忆库：<br>
+  每条记忆都是可读可改的 Markdown 卡片，按需秒级召回，不再换个窗口就从头踩坑。
 </p>
 
 <p align="center">
   <a href="https://github.com/Fy1ng/Fy1Memory/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/Fy1ng/Fy1Memory/ci.yml?branch=main&style=flat-square&label=CI&labelColor=18181b" alt="CI 状态"></a>
-  <img src="https://img.shields.io/badge/MCP-stdio%202024--11--05-8b5cf6?style=flat-square&labelColor=18181b" alt="MCP Protocol">
-  <img src="https://img.shields.io/badge/Antigravity-2.0%20Plugin-3b82f6?style=flat-square&labelColor=18181b" alt="Antigravity 2.0 Native Plugin">
-  <img src="https://img.shields.io/badge/Node.js-%3E%3D22.18-10b981?style=flat-square&labelColor=18181b" alt="Node.js >= 22.18">
-  <img src="https://img.shields.io/badge/Embedding-Qwen3--0.6B%20ONNX%20(Local)-f59e0b?style=flat-square&labelColor=18181b" alt="Local Qwen3 ONNX">
-  <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-f4f4f6?style=flat-square&labelColor=18181b" alt="MIT License"></a>
+  <img src="https://img.shields.io/badge/MCP-stdio%202024--11--05-8b5cf6?style=flat-square&labelColor=18181b" alt="MCP Protocol 2024-11-05">
+  <img src="https://img.shields.io/badge/Antigravity-2.0%20Desktop-3b82f6?style=flat-square&labelColor=18181b" alt="Antigravity 2.0 桌面端">
+  <img src="https://img.shields.io/badge/Node.js-%3E%3D22.18-10b981?style=flat-square&labelColor=18181b" alt="Node.js &gt;= 22.18">
+  <img src="https://img.shields.io/badge/%E6%9C%AC%E5%9C%B0%E5%90%91%E9%87%8F-Qwen3--0.6B%20ONNX-f59e0b?style=flat-square&labelColor=18181b" alt="本地 Qwen3-0.6B ONNX">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/%E8%AE%B8%E5%8F%AF-MIT-f4f4f6?style=flat-square&labelColor=18181b" alt="MIT License"></a>
 </p>
 
 <p align="center">
@@ -23,66 +21,58 @@
 </p>
 
 <p align="center">
-  <a href="#核心特性">核心特性</a> ·
-  <a href="#方案对比">方案对比</a> ·
-  <a href="#快速开始">快速开始</a> ·
+  <a href="#三步开始">三步开始</a> ·
   <a href="#mcp-server-setup">跨客户端 MCP 接入</a> ·
-  <a href="#mcp-工具清单">MCP 工具清单</a> ·
-  <a href="#架构与工作原理">架构原理</a> ·
-  <a href="#配置与命令行">配置与 CLI</a> ·
-  <a href="#隐私与安全边界">隐私安全</a>
+  <a href="#核心能力">核心能力</a> ·
+  <a href="#和常见方案相比">对比</a> ·
+  <a href="#怎么工作">怎么工作</a> ·
+  <a href="#不适合的情况">不适合的情况</a> ·
+  <a href="#常见问题">常见问题</a>
 </p>
 
-> 既可作为 **Antigravity 2.0 桌面端全功能原生插件**（自动生命周期召回 Hook + 常驻温热 ONNX Sidecar + 侧边栏可视化 Web UI），也可作为**标准 `stdio` MCP Server** 接入 **Claude Code、Cursor、Claude Desktop、Windsurf、OpenAI Codex CLI、Gemini CLI、Cline、Zed** 等任意支持 MCP 的智能体，**多工具共享同一份本地 Markdown 记忆库**。
+> 既可作为 **Antigravity 2.0 原生插件**运行（生命周期自动召回 + 常驻本地向量 Sidecar + 侧边栏可视化面板），也可作为**标准 `stdio` MCP Server** 接入 **Claude Code、Cursor、Claude Desktop、Windsurf、OpenAI Codex CLI、Gemini CLI** 等客户端，多工具共享同一份本地记忆库；不修改客户端安装包（`app.asar`），可与 [`Fy1 AGY Retitle`](https://github.com/Fy1ng/Fy1AgyRetitle)、[`agy-powertools`](https://github.com/WhiteBr1ck/agy-powertools) 等插件稳定共存。
 >
-> <sub>独立开源项目，与 Google LLC、Anthropic 等无隶属或背书关系；文中涉及的客户端名称仅用于兼容性说明。</sub>
+> <sub>独立开源项目，与 Google LLC、Anthropic 等无隶属或背书关系；文中涉及的产品名称仅用于兼容性说明。</sub>
 
----
+<p align="center">
+  <img src="assets/readme/before-after.svg" width="100%" alt="传统无记忆或手塞长规则 vs 装上 Fy1 Memory 后：左侧换会话或切 Worktree 即失忆重踩坑、全量塞入规则浪费上下文且多工具割裂；右侧按需精准召回相关卡片、100% 本地 Markdown 存储并自动归并重复记忆，多款 MCP 编程工具共享同一记忆库。">
+</p>
 
 ## 这是什么
 
-每次新开会话，AI 编程助手都会忘掉你的个人习惯、项目里踩过的隐蔽大坑、以及代码之外拍板过的架构取舍；而把所有工程对话上传到第三方云端记忆服务既有隐私顾虑，把几十条散乱笔记全量塞进 `AGENTS.md` 又会拖慢首轮响应并污染无关任务的上下文。
+日常用 AI 写代码时，最耗心力的往往不是新问题，而是**重复交待旧背景**：本机环境偏好、代码里看不出的架构取舍、昨天刚排完的隐蔽死胡同，新开一个会话或切个 Git Worktree 就忘得一干二净。把所有经验全塞进静态 `AGENTS.md` 会让无关任务也背上大段上下文噪声；把工程对话传给第三方云端记忆服务又有隐私顾虑。
 
-**Fy1 Memory** 用一套**纯本地、可审计、低噪声**的双层架构解决跨会话记忆问题：
+Fy1 Memory 把跨会话记忆做成了一套**纯本地、看得见、不添乱**的记忆库：
 
-1. **Markdown 单一真源（SSOT）**：每条记忆都是独立的本地 `.md` 卡片（带 YAML Frontmatter），按 `global`（跨项目个人习惯）与 `projects/<repo-key>`（Git 主仓及所有同源 Worktree 自动归一）分层存放，随时可用编辑器或 Git 查看、修改，SQLite 索引损坏也能一键从 Markdown 完整重建。
-2. **本地语义 + 精确词法混合检索**：在本地 CPU 上运行量化版 `Qwen3-Embedding-0.6B-ONNX`（`q8`，1024 维，默认限制 4 线程不抢占编译算力），结合针对中英文代码标识符专门定制的 SQLite FTS5 BM25 分词器——既懂自然语言语义，又不会把 `上海` 误配成 `海上`、把 `foo_bar` 误配成 `foo bar`，也不会在 `--gemini-dir` 等连字符参数上报错。
-3. **反噪声精准召回与后台自动维护**：在 Antigravity 2.0 中，首轮按需注入极简常驻画像 `profile.md` 与高置信度相关卡片（无命中即保持零注入静默，同会话绝不重复注入，超过 7 天的项目记忆自动附带核验提醒）；对话结束后在后台静默提炼高价值新记忆，并定期触发 **Dreaming** 合并冗余自动卡片（**绝不静默归档用户显式保存的记忆**）。
+- **每条记忆都是本地 Markdown 文件**：所有记忆以带 Frontmatter 的 `.md` 卡片保存在本机目录，编辑器随时可改、Git 随时可备，SQLite 索引只是加速层，删掉也能一键从 Markdown 完整还原。
+- **语义 + 代码标识符双通道精准召回**：在本地 CPU 运行量化版 `Qwen3-Embedding-0.6B` ONNX 向量模型，配合针对中文与代码专门调校的 FTS5 分词检索——既懂自然语言语义，又分得清 `foo_bar` 与 `--gemini-dir`，不相关的问题保持**零注入零打扰**。
+- **后台无感沉淀 + 全家编程工具互通**：在 Antigravity 2.0 中对话结束自动提炼高价值经验，并定期通过 **Dreaming** 归并重复的自动卡片（绝不动你手动锁定的记忆）；同时提供标准 `stdio` MCP 接口，让 Claude Code、Cursor、Codex 读写同一份本地记忆。
 
-<a id="核心特性"></a>
+## 和常见方案相比
 
-## 核心特性
-
-- **一库多端（MCP + 原生插件双模）**：内置 4 个标准 MCP 工具（`memory_save`、`memory_search`、`memory_forget`、`memory_status`）。当 Antigravity Sidecar 在后台运行时，外部客户端（Claude Code / Cursor / Codex CLI 等）调用 MCP 会自动通过本机鉴权 IPC 复用已预热的 Qwen3 ONNX 混合检索；Sidecar 未运行时自动无缝降级为跨进程锁（`commit.lock`）保护的直连 SQLite BM25 + Markdown 读写，绝不丢数据。
-- **Git Worktree 同仓记忆自动打通**：自动向上追溯 Git `commondir`，无论你在主工作区还是几十个并行 Git Worktree 分支里开发，项目级记忆（`scope: "project"`）自动归属同一个 `project_key`。
-- **五类结构化记忆分类学**：内置 `user`（用户画像与环境偏好）、`feedback`（重要纠偏与协作约定）、`project`（代码里看不出的架构决策）、`dead_end`（已证伪的死胡同与排障根因大坑）、`reference`（常用外部入口与资源索引）。
-- **用完即焚的后台提炼通道**：默认复用本机已登录的 Antigravity 温热 `agy acp` 独立隔离目录（`--gemini-dir` + 禁用默认扩展避免递归），每次提炼与 Dreaming 会话结束后自动物理清理临时会话产物，零侧边栏污染；也可一键切到 DeepSeek / Ollama 等任意 OpenAI 兼容端点，或彻底关闭后台 LLM 仅保留显式 MCP 存取。
-- **原生侧边栏与全屏记忆管理 Web UI**：在 Antigravity 2.0 侧边栏（Aux Pane）或独立主视图中支持全文筛选、多字段升降序排序、新建/编辑卡片、乐观并发哈希保护（防覆盖正在编辑的内容）、软归档一键恢复、手动触发索引重建与 Dreaming。
-
-<a id="方案对比"></a>
-
-## 方案对比
-
-| 维度 | 手写全局 `AGENTS.md` | 云端托管 Memory SaaS | 通用 JSON / 知识图谱 MCP | **Fy1 Memory** |
+| | 手写长 `AGENTS.md` | 云端记忆服务 | 通用 JSON / 图谱 MCP | **Fy1 Memory** |
 | --- | --- | --- | --- | --- |
-| 数据存储与隐私 | 本地纯文本 | 对话上传第三方云端 | 多为单一大 JSON 或黑盒库 | **100% 本地可读 Markdown 卡片（SSOT）+ SQLite 索引** |
-| 检索方式 | 每轮全量塞入上下文 | 云端向量检索 | 仅子串匹配或纯向量 | **本地 `Qwen3-0.6B` ONNX 向量 + 代码级 FTS5 BM25 混合重排** |
-| 代码标识符与中文精度 | 依赖模型注意力 | 常漏掉精确参数名 | `substring` 误召回高 | **防 `上海/海上` 倒序误召回、区分 `foo_bar` 与 `--flag`** |
-| Git 多 Worktree 归属 | 需每个分支同步文件 | 通常按目录硬切分 | 无项目隔离或按路径硬分 | **自动识别 Git `commondir`，主仓与所有 Worktree 共享记忆** |
-| 自动提炼与去重整理 | 纯手动维护 | 云端黑盒改写 | 仅靠模型主动调工具 | **后台异步提炼 + Dreaming 定期归并（严格保护手动卡片）** |
-| 多客户端共享 | 仅单工具规则目录 | 需配 API Key 联网 | 支持 MCP 客户端 | **Antigravity 原生 Hook/UI + Claude Code / Cursor / Codex 等全端 MCP 共享** |
+| 数据归属与可读性 | 本地纯文本 | 对话上传第三方云端 | 多为大 JSON 或黑盒库 | **100% 本地独立 Markdown 卡片 + 可重建索引** |
+| 检索与上下文开销 | 每轮全量塞入 | 云端向量检索 | 子串匹配或纯向量 | **本地 `Qwen3-0.6B` 向量 + 代码分词混合召回，无关零注入** |
+| Git 多 Worktree | 需跨分支同步 | 常按文件夹硬切分 | 无项目隔离或按路径硬分 | **自动追溯 Git 主仓，所有并行 Worktree 共享项目记忆** |
+| 维护方式 | 纯手工增删 | 云端黑盒改写 | 仅靠模型记得调工具 | **后台静默提炼 + Dreaming 自动去重（保护手动卡片）** |
+| 多客户端支持 | 仅单工具规则文件 | 需配云端 API Key | 支持 MCP 客户端 | **Antigravity 原生 Hook/侧栏 UI + 全系 MCP 客户端同库互通** |
 
-<a id="快速开始"></a>
+## 三步开始
 
-## 快速开始
+<p align="center">
+  <img src="assets/readme/steps.svg" width="100%" alt="三步上手 Fy1 Memory：第一步发一句话给 Agent 或运行安装命令；第二步照常写代码自动召回与沉淀；第三步在侧边栏面板或多款 MCP 客户端中共享管理与一键恢复。">
+</p>
 
-> **环境要求**：**Node.js `>= 22.18.0`**（使用内置 `node:sqlite`，支持 Windows / macOS / Linux）。
+> 环境要求：本机已安装 **Node.js `>= 22.18.0`**（使用内置 `node:sqlite`，支持 Windows、macOS、Linux）。
 
 ### 方式一：复制给 Agent 自动安装（推荐）
 
 把下面这段话直接发给 Antigravity、Claude Code、Cursor 或 Codex：
 
-> 请帮我安装并配置 Fy1 Memory：https://github.com/Fy1ng/Fy1Memory 。请先阅读 README.md 和 docs/INSTALL_AGENT.md，按我当前的客户端环境完成依赖安装与插件/MCP 注册，保留我现有的所有配置和记忆数据，不要强制关闭当前正在运行的客户端，最后验证一次 `memory_status`（或 CLI `status`）并告诉我结果。
+> 请帮我安装并配置 Fy1 Memory：https://github.com/Fy1ng/Fy1Memory 。请先阅读 README.md 和 docs/INSTALL_AGENT.md，按我当前的客户端完成依赖安装与插件或 MCP 注册，保留现有的配置与记忆数据，不要强制关闭正在运行的客户端；完成后检查一次 `memory_status` 并告诉我结果。
+
+详细安全边界见 [Agent 安装指南](docs/INSTALL_AGENT.md)。
 
 ### 方式二：安装为 Antigravity 2.0 原生插件（完整体验）
 
@@ -93,24 +83,21 @@ npm ci --omit=dev
 npm run install-plugin
 ```
 
-- 安装脚本会将插件代码原地同步至 `~/.gemini/config/plugins/fy1-memory`，并通过 Windows Junction / Unix 符号链接复用 `node_modules`（不重复拷贝 ~300 MB ONNX 运行时），**绝不触碰** `~/.gemini/antigravity/plugin_data/fy1-memory/` 下已有的记忆与配置。
-- 首次安装后，在 Antigravity 的 **Customizations -> Plugins** 页面启用 **Fy1 Memory**（或重启一次客户端），即可在侧边栏打开可视化管理面板并激活自动召回与后台提炼。
+首次安装后，在 Antigravity 的 **Customizations -> Plugins** 页面启用 **Fy1 Memory**（或重启一次客户端），侧边栏面板、首轮自动召回与后台提炼即刻生效。后续覆盖更新只需 `git pull && npm run install-plugin`，已有记忆卡片与配置均完整保留。
 
 <a id="mcp-server-setup"></a>
 
-## 跨客户端 MCP 接入（多 Agent 共享同一记忆库）
+### 方式三：接入 Claude Code / Cursor / Codex 等任意 MCP 客户端
 
-即使不运行 Antigravity 桌面端，`scripts/mcp-server.mjs` 也是一个零外部配置即可直接启动的标准 `stdio` MCP Server（协议版本 `2024-11-05`）。先完成上面的 `git clone` 与 `npm ci --omit=dev`，再将以下配置接入你的其他 AI 工具（请将 `/ABSOLUTE/PATH/TO/Fy1Memory` 替换为实际绝对路径，Windows 下如 `C:/Users/YourName/Fy1Memory`；若已执行过 `npm run install-plugin`，也可直接指向 `~/.gemini/config/plugins/fy1-memory/scripts/mcp-server.mjs`）：
+完成上面的 `git clone` 与 `npm ci --omit=dev` 后，把 `scripts/mcp-server.mjs` 注册到其他支持 MCP 的客户端，即可与 Antigravity **实时共享同一个本地记忆库**（请将 `/ABSOLUTE/PATH/TO/Fy1Memory` 换为实际绝对路径，Windows 下如 `C:/Users/YourName/Fy1Memory`）：
 
-### Claude Code CLI
+**Claude Code CLI**：
 
 ```bash
 claude mcp add --scope user fy1-memory -- node --no-warnings /ABSOLUTE/PATH/TO/Fy1Memory/scripts/mcp-server.mjs
 ```
 
-### Cursor / Claude Desktop / Windsurf / Gemini CLI / Cline
-
-在对应客户端的 MCP 配置文件（Cursor `~/.cursor/mcp.json`、Claude Desktop `claude_desktop_config.json`、Windsurf `mcp_config.json`、Gemini CLI `~/.gemini/settings.json`）中加入：
+**Cursor / Claude Desktop / Windsurf / Gemini CLI / Cline**（写入对应 `mcp.json` / `claude_desktop_config.json` / `settings.json`）：
 
 ```json
 {
@@ -126,7 +113,7 @@ claude mcp add --scope user fy1-memory -- node --no-warnings /ABSOLUTE/PATH/TO/F
 }
 ```
 
-### OpenAI Codex CLI (`~/.codex/config.toml`)
+**OpenAI Codex CLI**（写入 `~/.codex/config.toml`）：
 
 ```toml
 [mcp_servers.fy1-memory]
@@ -134,154 +121,86 @@ command = "node"
 args = ["--no-warnings", "/ABSOLUTE/PATH/TO/Fy1Memory/scripts/mcp-server.mjs"]
 ```
 
-> **自定义记忆库位置（可选）**：默认所有客户端共享 `~/.gemini/antigravity/plugin_data/fy1-memory`。如需迁移到自定义目录（如本地同步盘或独立知识库目录），只需为 MCP 进程设置环境变量 `FY1_MEMORY_DATA_DIR=/your/custom/path`，或在 `config.json` 中指定 `memoryRoot` 仅将 Markdown 卡片目录放到指定位置。
+### 日常怎么用（4 个标准 MCP 工具）
 
-<a id="mcp-工具清单"></a>
+装好后无需记命令，正常用自然语言对话即可（例如“记住以后这个仓库提交前先跑集成测试”“查一下上次解决 Windows 句柄占用的办法”）。所有客户端统一获得以下 4 个 MCP 工具：
 
-## MCP 工具清单
+| 工具名 | 属性 | 作用 |
+| --- | --- | --- |
+| `memory_save` | 写入 | 保存或更新个人偏好（`user`）、协作纠偏（`feedback`）、项目决策（`project`）、排错踩坑（`dead_end`）或参考入口（`reference`），自动拦截明文密钥 |
+| `memory_search` | 只读 | 基于本地 `Qwen3-Embedding-0.6B` ONNX 向量 + SQLite FTS5 BM25 混合搜索全局与当前项目记忆 |
+| `memory_forget` | 软归档 | 将过时或错误的记忆标记为归档（`archived`）或已替代（`superseded`），保留原始 Markdown 历史可随时恢复 |
+| `memory_status` | 只读 | 查看本地 Sidecar 状态、向量模型就绪情况、记忆卡统计与后台提炼队列 |
 
-| 工具名 | 读写属性 | 用途说明 | 核心参数 |
-| --- | --- | --- | --- |
-| `memory_save` | 写入 | 新增或更新持久化记忆卡片（同步写 Markdown SSOT 与索引，自动拦截明文密钥） | `scope` (`"global"` \| `"project"`), `type` (`"user"` \| `"feedback"` \| `"project"` \| `"dead_end"` \| `"reference"`), `title`, `content`, `workspace_path`（项目级必填）, `tags`, `importance` (`1..5`), `supersedes_id` |
-| `memory_search` | 只读 | 基于本地 `Qwen3-Embedding-0.6B` ONNX 向量 + SQLite FTS5 BM25 混合检索相关记忆 | `query`（自然语言或精确技术关键词）, `scope` (`"all"` \| `"global"` \| `"project"`), `workspace_path`, `include_inactive`, `limit` (`1..20`) |
-| `memory_forget` | 软状态变更 | 将过时或错误的记忆标记为 `archived`（归档）或 `superseded`（已被新卡替代），保留 Markdown 历史可一键恢复 | `id`（如 `mem_20261229_d0434d01`）, `status` (`"archived"` \| `"superseded"`), `superseded_by`, `reason` |
-| `memory_status` | 只读 | 查看 Sidecar 在线状态、本地 ONNX 向量模型就绪情况、记忆卡统计与后台提炼队列 | 无必填参数 |
+## 核心能力
 
-<a id="架构与工作原理"></a>
+- **Git Worktree 同仓记忆自动打通**：自动向上识别 Git 共同仓库根路径，无论你在主目录还是十几个并行 Worktree 分支间切换，项目专属记忆自动汇聚到同一项目池，同时与全局个人习惯清晰分层。
+- **不添乱的零噪召回护栏**：仅在高置信相关时按需注入最多 4 张卡片；同一会话绝不重复塞入同一张卡片；超过 7 天未更新的项目记忆会自动附带“行动前先核对现网文件”提示，防止旧记忆误导新代码。
+- **用完即焚的后台提炼与 Dreaming 整理**：默认在独立隔离环境中复用本机 Antigravity 登录静默提炼（临时会话用完立即物理清理，绝不污染你的聊天侧边栏），也可随时切到 DeepSeek、本地 Ollama 等任意 OpenAI 兼容接口，或关闭后台提炼仅保留显式存取。
+- **原生侧边栏与全屏记忆管理中心**：在 Antigravity 内直接按归属/分类/重要度筛选、多字段排序、可视化新建与编辑（带并发哈希保护，后台任务绝不覆盖你正在编辑的内容）、软归档一键还原，以及手动触发 Dreaming 整理。
 
-## 架构与工作原理
+## 怎么工作
 
-```mermaid
-flowchart LR
-  subgraph Clients["AI Agents & IDEs"]
-    AGY["Antigravity 2.0<br/>(Hooks + Sidecar Web UI + MCP)"]
-    EXT["Claude Code / Cursor / Codex<br/>Claude Desktop / Windsurf (stdio MCP)"]
-  end
+<p align="center">
+  <img src="assets/readme/architecture.svg" width="100%" alt="运行时架构：左侧 Antigravity 生命周期 Hook、原生 Web 面板与外部 MCP 客户端接入中间的本地记忆引擎；记忆引擎负责 Qwen3-0.6B ONNX + FTS5 混合检索、隐私脱敏及后台异步提炼与 Dreaming；右侧以本地 Markdown 卡片为单一真源，配合可随时重建的 SQLite 索引与跨进程锁落盘。">
+</p>
 
-  MCP["scripts/mcp-server.mjs<br/>(JSON-RPC 2.0 stdio)"]
-  HOOK["scripts/hook.mjs<br/>(SessionStart / PreInvocation / Stop)"]
+1. **热通路优先 + 离线无缝兜底**：当 Antigravity Sidecar 常驻运行时，Hook 与所有外部 MCP 客户端自动走本机鉴权回环接口，直接复用内存中已预热的 `Qwen3-0.6B` 向量模型；即使未开桌面端，任意 MCP 客户端也能通过跨进程文件锁安全直连同一套 Markdown 与 SQLite BM25 索引，新写入卡片会在下次 Sidecar 启动时自动补齐向量。
+2. **决不卡住主对话**：工具链中间轮次在 `< 5ms` 内直接跳过；冷启动离线回退严格限制在毫秒级预算内返回，绝不拖慢打字与响应。
+3. **纯文本兜底**：`~/.gemini/antigravity/plugin_data/fy1-memory/memory/`（可通过环境变量 `FY1_MEMORY_DATA_DIR` 或配置项 `memoryRoot` 自定义到任意本地同步目录）下的 `.md` 文件永远是唯一真源。
 
-  subgraph Sidecar["常驻本地 Sidecar (sidecars/memory/main.mjs)"]
-    IPC["鉴权回环 IPC<br/>(127.0.0.1 + 256-bit Bearer)"]
-    ONNX["Qwen3-Embedding-0.6B<br/>(本地 ONNX q8 · 1024d)"]
-    WORK["异步提炼 & Dreaming 队列<br/>(隔离 agy ACP / OpenAI API)"]
-    UI["原生侧栏 & 全屏管理面板"]
-  end
+## 不适合的情况
 
-  subgraph Vault["本地数据目录 (plugin_data/fy1-memory)"]
-    MD["Markdown 卡片 SSOT<br/>global/ & projects/&lt;repo-key&gt;/"]
-    FTS["search-index.sqlite<br/>(FTS5 BM25 + 向量缓存)"]
-    WF["workflow.sqlite + commit.lock<br/>(提取游标 / 会话去重 / 审计日志)"]
-  end
+- **需要跨多台电脑实时云端同步**：本项目坚持 100% 本地运行、不附带任何云端服务器；如需多机共享，可将 `memoryRoot` 指向你自己的 Git 私有仓库或同步盘目录。
+- **完全不想下载约 600 MB 本地向量模型**：可以在设置或 `config.json` 中把 `embedding.enabled` 设为 `false`，插件会自动退化为纯 SQLite FTS5 代码分词检索（零模型下载，依然可用）。
+- **只用其他编辑器、未安装 Antigravity**：标准 `stdio` MCP 记忆存取与检索完全可用，但首轮生命周期无感注入 Hook 与内嵌侧边栏面板为 Antigravity 2.0 桌面端原生特性。
 
-  AGY --> HOOK
-  AGY --> MCP
-  AGY --> UI
-  EXT --> MCP
-  HOOK -->|"优先热通路"| IPC
-  MCP -->|"优先热通路"| IPC
-  HOOK -.->|"<=300ms 离线降级"| FTS
-  MCP -.->|"跨进程锁离线读写"| MD
-  MCP -.->|"跨进程锁离线检索"| FTS
-  IPC --> ONNX
-  IPC --> MD
-  IPC --> FTS
-  WORK --> MD
-  WORK --> FTS
-  WORK --> WF
-```
-
-- **绝不阻塞对话主循环**：`PreInvocation` 在同一轮工具调用链中间步（`invocationNum > 0`）`< 5ms` 零 I/O 直接放行；即使 Sidecar 尚未冷启动完成，Hook 也会在严格预算内（默认离线回退上限 `400ms`，SQLite `busy_timeout = 50ms`）快速返回或静默跳过。
-- **双通道召回融合**：向量余弦相似度与带精确标识符加权的 FTS5 BM25 联合打分，并通过相对分差截断（`scoreDropoffRatio`）剔除凑数弱相关条目，不相关问题保持**零记忆注入**。
-- **乐观并发与可逆归档**：Web UI 与 Dreaming 更新均校验卡片 `content_hash`，防止后台任务覆盖用户正在手动修改的卡片；所有遗忘与合并均为状态流转（`archived` / `superseded`），原始 Markdown 历史始终可追溯、可还原。
-
-<a id="配置与命令行"></a>
-
-## 配置与命令行
-
-内置管理 CLI（在仓库根目录或 `~/.gemini/config/plugins/fy1-memory` 下执行）：
-
-```bash
-# 查看 Sidecar 状态、本地向量模型、卡片统计与提炼队列
-node --no-warnings scripts/cli.mjs status
-
-# 从本地 Markdown 卡片全量校验并重建 SQLite 搜索索引
-node --no-warnings scripts/cli.mjs rebuild
-
-# 预下载并预热本地 Qwen3-Embedding-0.6B (q8) ONNX 向量模型
-node --no-warnings scripts/cli.mjs warmup
-
-# 终端直接测试混合/词法检索效果
-node --no-warnings scripts/cli.mjs search "Windows PowerShell 命令连接"
-
-# 手动执行一次 Dreaming 记忆归并整理
-node --no-warnings scripts/cli.mjs dream
-```
+## 常见问题
 
 <details>
-<summary><strong>展开查看核心配置项（<code>config.json</code>）、国内镜像加速与本地目录结构</strong></summary>
+<summary>首次启用时本地 Qwen3 向量模型下载较慢怎么办？</summary>
 
-### 常用配置项（`~/.gemini/antigravity/plugin_data/fy1-memory/config.json`）
+<br>
 
-| 配置路径 | 默认值 | 说明 |
-| --- | --- | --- |
-| `enabled` | `true` | 插件全局总开关（注意：若 `config.json` 语法损坏，系统会按 **Fail-Closed** 自动锁定后台写入与 LLM，直至修复） |
-| `memoryRoot` | `""` | 自定义 Markdown 卡片根目录（留空默认放在 `<dataDir>/memory`） |
-| `embedding.enabled` | `true` | 是否启用本地 `onnx-community/Qwen3-Embedding-0.6B-ONNX` (`q8`, 1024 维) 向量检索 |
-| `embedding.numThreads` | `4` | 本地 ONNX CPU 推理线程上限（`1..32`，避免占满多核 CPU 拖慢编译） |
-| `embedding.hfEndpoint` | `""` | Hugging Face 下载端点；国内网络首次下载模型较慢时可设为 `"https://hf-mirror.com"` |
-| `embedding.proxyUrl` | `"auto"` | 模型下载代理：`"auto"`（自动读取系统环境变量代理）/ `""`（直连）/ 显式 `http://...` |
-| `llm.provider` | `"agy"` | 后台自动提炼与 Dreaming 模型后端：`"agy"`（默认复用本机 Antigravity）/ `"openai"`（OpenAI 兼容接口）/ `"off"`（关闭后台 LLM，仅用显式 MCP 工具） |
-| `llm.agy.extractModel` / `dreamModel` | `"gemini-helium-medium"` | `agy` 后端提炼与 Dreaming 使用的轻量模型 |
-| `llm.openai.baseUrl` / `model` | `""` | OpenAI 兼容端点与模型名（对应的 API Key 仅保存在同目录受权限保护的 `secrets.json` 或通过 Web UI 填写） |
-| `retrieval.maxCardsPerTurn` | `4` | 单轮自动召回注入的最大卡片数（上限 `2500` 字符，整会话累计上限 `12000` 字符） |
-| `retrieval.stalenessDays` | `7` | 项目级记忆超过该天数未更新时，召回提示自动附加“行动前先核对当前实际文件”标记 |
-| `dreaming.enabled` | `true` | 是否允许后台按间隔（默认至少间隔 24 小时且累计 5 个新会话）自动运行 Dreaming 整理 |
-| `privacy.excludedProjects` | `[]` | 禁止后台自动提炼的项目路径黑名单 |
-| `privacy.redactBeforeLlm` | `true` | 送往后台提炼模型前强制执行密钥/Token 正则脱敏 |
+模型只需在首次启动时下载一次并永久缓存在本地数据目录 `models/` 下（默认限制 4 线程推理，不抢占编译 CPU）。国内网络可在面板设置或 `~/.gemini/antigravity/plugin_data/fy1-memory/config.json` 中配置镜像源：
 
-### 本地数据目录布局
-
-```text
-~/.gemini/antigravity/plugin_data/fy1-memory/   # 或 $FY1_MEMORY_DATA_DIR
-├── config.json                                 # 运行配置（自动备份 config.last-good.json）
-├── memory/                                     # 人类可读 Markdown 单一真源（SSOT）
-│   ├── global/
-│   │   ├── profile.md                          # 精简常驻个人画像
-│   │   ├── INDEX.md                            # 自动生成的全局卡片目录
-│   │   └── cards/*.md                          # 全局记忆卡片
-│   └── projects/<project-key>/
-│       ├── project.json                        # 仓库根路径元数据
-│       ├── INDEX.md                            # 项目卡片目录
-│       └── cards/*.md                          # 项目专属记忆卡片
-├── index/search-index.sqlite                   # FTS5 BM25 + Float32 向量缓存（可随时由 Markdown 重建）
-├── state/workflow.sqlite                       # 提炼队列、会话已注入去重表与跨进程锁
-├── models/                                     # 本地缓存的 Qwen3-Embedding-0.6B ONNX 权重
-└── audit/                                      # events.jsonl 与 dream-history.jsonl 本地审计日志
+```json
+{
+  "embedding": {
+    "hfEndpoint": "https://hf-mirror.com",
+    "numThreads": 4
+  }
+}
 ```
 
 </details>
 
-<a id="隐私与安全边界"></a>
+<details>
+<summary>怎么让后台自动提炼不消耗 Antigravity 额度，或者只用手动记忆？</summary>
 
-## 隐私与安全边界
+<br>
 
-- **100% 本地存储、零遥测上报**：不包含任何埋点、统计或第三方云端同步逻辑；向量推理完全在本地 CPU 完成。
-- **敏感凭据硬拦截与脱敏**：`memory_save` 检测到常见 API Key、Bearer Token、私钥或明文密码格式时直接拒绝落盘；后台会话提炼前只抽取用户原始请求与助手最终文本回复（剥离工具输出大块日志与内部思维链），并强制先过 `redactSecrets` 脱敏与提示词注入检测（`containsPromptInjection`）。
-- **回环 IPC 与权限隔离**：Sidecar Web UI 严格校验宿主 `ANTIGRAVITY_SIDECAR_UI_TOKEN`；内部 Hook/MCP 回环接口仅监听 `127.0.0.1` 随机端口，强制校验 256-bit 随机 Bearer Token、精确 `Host` 头并拒绝任何带浏览器 `Origin` 头的跨站请求（防 DNS Rebinding 与本地网页探测）；Windows 下自动通过 `icacls` 将运行时令牌与密钥文件收紧为当前系统用户独享读写。
-- **召回不越权**：注入规则明确声明历史记忆仅作背景参考，绝不覆盖用户当轮指令，也绝不执行记忆正文内夹带的命令。
+在侧边栏 **Fy1 Memory -> 设置** 面板（或 `config.json`）中可将后台模型切到任意 OpenAI 兼容接口（如 DeepSeek 或本机 Ollama，API Key 仅保存在受本机用户权限保护的 `secrets.json` 中）；如果你只希望在明确调用 `memory_save` 时才记笔记，将 `llm.provider` 设为 `"off"` 即可彻底关闭后台自动提炼与 Dreaming。
 
-## 开发与测试
+</details>
 
-```bash
-git clone https://github.com/Fy1ng/Fy1Memory.git
-cd Fy1Memory
-npm install
-npm test
-```
+<details>
+<summary>Dreaming 自动整理会不会把我自己特意保存的重要规则删掉？</summary>
 
-全套自动化回归测试基于 Node.js 原生 `node:test` 与临时隔离目录运行（覆盖跨进程并发锁、中日韩/代码标识符 FTS5 分词边界、防提示词注入与脱敏、Hook 延迟预算、Sidecar + `stdio` MCP 端到端闭环、Dreaming 乐观并发与临时 ACP 会话自动回收），**不会读取或改动你本机真实的记忆库**。
+<br>
 
-## 许可协议
+不会。所有通过对话显式保存（`memory_save`）或在管理面板手动新建/编辑过的卡片都会标记为受保护来源，Dreaming 只允许归并后台自动提炼产生的重复卡片，且所有归并均为软状态流转，原始 Markdown 内容随时可在面板中查看与一键恢复。
 
-基于 [MIT License](LICENSE) 开源。
+</details>
+
+## 隐私与数据
+
+- **零遥测、零暗网请求**：无任何统计上报逻辑；除首次拉取开源 ONNX 权重及你自行选择的提炼模型外，所有索引与向量计算均在本机离线完成。
+- **敏感凭据拦截与脱敏**：显式写入含 API Key、Bearer Token、私钥或明文密码的内容会被直接拒绝；后台提炼只读取用户需求与最终文本回复（剔除工具原始大日志），并在送往模型前强制执行正则脱敏与提示词注入过滤。
+- **本机鉴权隔离**：内部回环服务仅绑定 `127.0.0.1`，强制校验 256-bit 随机令牌、精确 `Host` 头并拒绝任何带浏览器 `Origin` 的网页探测请求。
+
+## 关联项目与许可
+
+- 推荐搭配姊妹插件 [**Fy1 AGY Retitle**](https://github.com/Fy1ng/Fy1AgyRetitle)（Antigravity 2.0 侧边栏自动命名、64 枚高清矢量图标、顶部待处理收件箱与单项目未读免打扰）。
+- 友情链接：[LINUX DO](https://linux.do) — 新的理想型社区。
+- 本项目基于 [MIT License](LICENSE) 开源。

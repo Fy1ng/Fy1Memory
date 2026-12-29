@@ -1,0 +1,95 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="430" viewBox="0 0 1200 430" role="img" aria-labelledby="title desc">
+  <title id="title">传统无记忆或全塞静态规则 vs 装上 Fy1 Memory 后</title>
+  <desc id="desc">左侧展示无记忆或静态长文档方案的痛点：换会话或切 Worktree 即失忆重踩坑、全量塞入规则浪费上下文、多编程工具记忆孤岛或云端泄露风险；右侧展示 Fy1 Memory：高置信按需零噪召回、本地可读 Markdown 卡片与后台自动提炼去重、多款 MCP 编程智能体共享同一本地记忆库。</desc>
+  <defs>
+    <linearGradient id="baMemWord" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#93c5fd"/>
+      <stop offset="100%" stop-color="#c4b5fd"/>
+    </linearGradient>
+  </defs>
+
+  <rect width="1200" height="430" rx="24" fill="#0d0d0f"/>
+  <rect x="1" y="1" width="1198" height="428" rx="23" fill="none" stroke="#292b33" stroke-width="2"/>
+
+  <!-- Left Panel: Before -->
+  <g transform="translate(36 28)">
+    <text x="4" y="28" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', sans-serif" font-size="22" font-weight="700" fill="#a1a1aa">默认无状态会话 / 手塞长规则</text>
+    <rect x="348" y="5" width="176" height="29" rx="14.5" fill="#251d1a" stroke="#5c3a21" stroke-width="1"/>
+    <text x="436" y="25" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', sans-serif" font-size="15.5" font-weight="600" fill="#f59e0b" text-anchor="middle">换个窗口，从头再踩</text>
+
+    <rect x="0" y="48" width="524" height="326" rx="16" fill="#15161b" stroke="#2a2d37" stroke-width="1.4"/>
+
+    <!-- Pain 1 -->
+    <g transform="translate(18 68)">
+      <rect x="0" y="0" width="488" height="84" rx="11" fill="#1a1c23" stroke="#2c2f3b" stroke-width="1"/>
+      <rect x="14" y="14" width="66" height="23" rx="6" fill="#3b1818"/>
+      <text x="47" y="30" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', sans-serif" font-size="13.5" font-weight="700" fill="#f87171" text-anchor="middle">反复失忆</text>
+      <text x="92" y="31" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', sans-serif" font-size="18.5" font-weight="700" fill="#d4d4d8">新开会话或切 Worktree 就忘光</text>
+      <text x="14" y="64" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', sans-serif" font-size="16" fill="#8b909a">昨天刚排完的隐蔽死胡同，今天换个分支又按错误方向试错。</text>
+    </g>
+
+    <!-- Pain 2 -->
+    <g transform="translate(18 164)">
+      <rect x="0" y="0" width="488" height="84" rx="11" fill="#181a20" stroke="#2c2f3b" stroke-width="1"/>
+      <rect x="14" y="14" width="66" height="23" rx="6" fill="#382610"/>
+      <text x="47" y="30" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', sans-serif" font-size="13.5" font-weight="700" fill="#fbbf24" text-anchor="middle">全量灌入</text>
+      <text x="92" y="31" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', sans-serif" font-size="18.5" font-weight="700" fill="#d4d4d8">全堆进静态文档，噪声大且难维护</text>
+      <text x="14" y="64" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', sans-serif" font-size="16" fill="#8b909a">几十条旧笔记每轮无差别占满上下文，过时结论还会误导新任务。</text>
+    </g>
+
+    <!-- Pain 3 -->
+    <g transform="translate(18 260)">
+      <rect x="0" y="0" width="488" height="84" rx="11" fill="#181a20" stroke="#2c2f3b" stroke-width="1"/>
+      <rect x="14" y="14" width="66" height="23" rx="6" fill="#272a36"/>
+      <text x="47" y="30" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', sans-serif" font-size="13.5" font-weight="700" fill="#a1a1aa" text-anchor="middle">数据割裂</text>
+      <text x="92" y="31" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', sans-serif" font-size="18.5" font-weight="700" fill="#d4d4d8">多客户端记忆孤岛，云端服务有顾虑</text>
+      <text x="14" y="64" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', sans-serif" font-size="16" fill="#8b909a">Antigravity、Claude Code、Cursor 互不相通，工程隐私不便上云。</text>
+    </g>
+  </g>
+
+  <!-- Center Arrow -->
+  <g transform="translate(576 208)">
+    <circle cx="24" cy="24" r="22" fill="#172554" stroke="#3b82f6" stroke-width="1.5"/>
+    <path d="M16 24 H31 M25 18 L32 24 L25 30" stroke="#60a5fa" stroke-width="2.6" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+  </g>
+
+  <!-- Right Panel: After -->
+  <g transform="translate(640 28)">
+    <text x="4" y="28" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', sans-serif" font-size="22" font-weight="700" fill="#f4f4f6">装上</text>
+    <path d="M59.4 28.9 61 17.9H67.4L67.9 15H61.4L62.4 7.5H70.1L70.5 4.7H59.7L56.3 28.9ZM76.8 28.1 83 10.6H80L76.4 21.9C76 23.1 75.6 24.3 75.2 25.5C75.2 24.3 75.1 23.1 75 21.9L74.2 10.6H71.2L73.2 29.8C72.8 31.4 71.8 32.5 70.5 32.5C69.8 32.5 69.1 32.4 68.4 32.1L68 34.7C68.9 35.1 69.8 35.2 70.7 35.2C73.9 35.2 75 33.2 76.8 28.1ZM87.9 28.9 91.3 5.1 89.3 5C88.5 5.7 87 6.4 85.8 6.6L85.6 8.9C86.4 8.9 87.2 8.8 87.8 8.6L85 28.9Z" fill="#f4f4f6" stroke="#f4f4f6" stroke-width="0.95" stroke-linejoin="round" paint-order="stroke fill"/>
+    <text x="98" y="28" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Inter', sans-serif" font-size="23" font-weight="800" fill="url(#baMemWord)">Memory</text>
+    <text x="204" y="28" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', sans-serif" font-size="22" font-weight="700" fill="#f4f4f6">后</text>
+
+    <rect x="334" y="5" width="190" height="29" rx="14.5" fill="#064e3b" stroke="#059669" stroke-width="1"/>
+    <text x="429" y="25" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', sans-serif" font-size="15.5" font-weight="600" fill="#34d399" text-anchor="middle">本地真源 · 零噪按需召回</text>
+
+    <rect x="0" y="48" width="524" height="326" rx="16" fill="#15161b" stroke="#303850" stroke-width="1.5"/>
+
+    <!-- Gain 1 -->
+    <g transform="translate(18 68)">
+      <rect x="0" y="0" width="488" height="84" rx="11" fill="#192131" stroke="#2f4d7d" stroke-width="1.2"/>
+      <rect x="14" y="14" width="76" height="23" rx="6" fill="#172e4d"/>
+      <text x="52" y="30" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', sans-serif" font-size="13.5" font-weight="700" fill="#93c5fd" text-anchor="middle">混合召回</text>
+      <text x="102" y="31" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', sans-serif" font-size="18.5" font-weight="700" fill="#f4f4f6">只注入当轮相关的卡片，无关零打扰</text>
+      <text x="14" y="64" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', sans-serif" font-size="15.5" fill="#cbd5e1">Qwen3 向量 + 代码分词双检，同仓 Worktree 自动打通且带时效提醒。</text>
+    </g>
+
+    <!-- Gain 2 -->
+    <g transform="translate(18 164)">
+      <rect x="0" y="0" width="488" height="84" rx="11" fill="#191d27" stroke="#31374a" stroke-width="1.2"/>
+      <rect x="14" y="14" width="76" height="23" rx="6" fill="#0b3124"/>
+      <text x="52" y="30" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', sans-serif" font-size="13.5" font-weight="700" fill="#34d399" text-anchor="middle">纯文本库</text>
+      <text x="102" y="31" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', sans-serif" font-size="18.5" font-weight="700" fill="#f4f4f6">100% 本地 Markdown 卡片 + 自动整理</text>
+      <text x="14" y="64" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', sans-serif" font-size="15.5" fill="#cbd5e1">每条记忆都是可读 .md 文件；后台静默提炼并定期归并重复自动卡。</text>
+    </g>
+
+    <!-- Gain 3 -->
+    <g transform="translate(18 260)">
+      <rect x="0" y="0" width="488" height="84" rx="11" fill="#191d27" stroke="#31374a" stroke-width="1.2"/>
+      <rect x="14" y="14" width="76" height="23" rx="6" fill="#271f45"/>
+      <text x="52" y="30" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', sans-serif" font-size="13.5" font-weight="700" fill="#c4b5fd" text-anchor="middle">一库多端</text>
+      <text x="102" y="31" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', sans-serif" font-size="18.5" font-weight="700" fill="#f4f4f6">原生侧栏管理 + 全系 MCP 客户端互通</text>
+      <text x="14" y="64" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', sans-serif" font-size="15.5" fill="#cbd5e1">Antigravity 原生集成，Claude Code、Cursor、Codex 同库读写。</text>
+    </g>
+  </g>
+</svg>
