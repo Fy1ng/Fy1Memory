@@ -209,6 +209,13 @@ export async function startMemorySidecar({ standalonePort = null, dataDirOverrid
     };
   }
 
+  const isIpcAbortedOrExpired = (data, ctx) => {
+    if (ctx?.isAborted?.()) return true;
+    const deadlineAt = Number(data?.deadlineAt);
+    if (Number.isFinite(deadlineAt) && deadlineAt > 0 && Date.now() >= deadlineAt) return true;
+    return false;
+  };
+
   // --- Internal IPC server (hooks + MCP) ---
   const ipcServer = createInternalIpcServer({
     token: internalToken,
@@ -219,10 +226,13 @@ export async function startMemorySidecar({ standalonePort = null, dataDirOverrid
         version: PLUGIN_VERSION,
         embedder: embedder.status(),
       }),
-      '/ipc/session-start': async data => {
+      '/ipc/session-start': async (data, ctx) => {
         const liveCfg = reloadLiveConfig();
         if (data.projectIdentity?.projectKey && data.projectIdentity?.rootPath) {
           recordProjectRoot(paths, data.projectIdentity.projectKey, data.projectIdentity.rootPath, data.projectIdentity.displayName);
+        }
+        if (isIpcAbortedOrExpired(data, ctx)) {
+          return { aborted: true, message: '' };
         }
         const message = buildSessionStartContext({
           paths,
@@ -233,10 +243,17 @@ export async function startMemorySidecar({ standalonePort = null, dataDirOverrid
         });
         return { message: message || '' };
       },
-      '/ipc/recall': async data => {
+      '/ipc/recall': async (data, ctx) => {
         const liveCfg = reloadLiveConfig();
         const query = String(data.query || '').trim();
-        if (!query) return { message: '', injected: [] };
+        const conversationId = String(data.conversationId || '');
+        if (data.projectIdentity?.projectKey && data.projectIdentity?.rootPath) {
+          recordProjectRoot(paths, data.projectIdentity.projectKey, data.projectIdentity.rootPath, data.projectIdentity.displayName);
+        }
+        if (!query) return { message: '', injected: [], count: 0 };
+
+        // Pure read search first; never mutate session_budgets / session_injections / recall_count
+        // if the hook client already timed out or disconnected mid-flight.
         const { results, vectorUsed } = await runHybridSearch({
           query,
           scope: 'all',
@@ -244,11 +261,25 @@ export async function startMemorySidecar({ standalonePort = null, dataDirOverrid
           statuses: ['active'],
           limit: liveCfg.retrieval?.maxCardsPerTurn || 4,
         });
-        const { message, injected } = buildRecallInjection({
+        if (isIpcAbortedOrExpired(data, ctx)) {
+          return { aborted: true, message: '', vectorUsed, count: 0 };
+        }
+
+        const profileMessage = data.includeSessionStart !== false
+          ? buildSessionStartContext({
+              paths,
+              config: liveCfg,
+              projectIdentity: data.projectIdentity || null,
+              workflowDb,
+              conversationId,
+            })
+          : null;
+
+        const { message: recallMessage, injected } = buildRecallInjection({
           candidates: results,
           config: liveCfg,
           workflowDb,
-          conversationId: String(data.conversationId || ''),
+          conversationId,
         });
         // Update recall counters on injected cards
         if (injected.length > 0) {
@@ -258,7 +289,13 @@ export async function startMemorySidecar({ standalonePort = null, dataDirOverrid
             try { upd.run(nowIso, item.card.id); } catch {}
           }
         }
-        return { message, vectorUsed, count: injected.length };
+        const combinedMessage = [profileMessage, recallMessage].filter(Boolean).join('\n\n');
+        return {
+          message: combinedMessage,
+          vectorUsed,
+          count: injected.length,
+          profileInjected: Boolean(profileMessage),
+        };
       },
       '/ipc/search': async data => {
         const out = await runHybridSearch({

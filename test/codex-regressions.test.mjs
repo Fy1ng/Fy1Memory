@@ -571,10 +571,12 @@ test('Regression #10 & #11: Stale edit never resurrects deleted card; deleting l
   const origHash = saved.card.content_hash;
   const cardFile = saved.card.file_path;
 
-  // Verify SessionStart initially injects the project card
+  // Verify project INDEX.md on disk records the project card, while buildSessionStartContext never dumps project index
   const projectIdentity = { projectKey: 'proj_cleanup', displayName: 'cleanup-app' };
+  const idxBefore = fs.readFileSync(projectPaths(paths, 'proj_cleanup').indexPath, 'utf8');
+  assert.match(idxBefore, /唯一项目卡片/);
   const startBefore = buildSessionStartContext({ paths, config, projectIdentity, workflowDb, conversationId: 'conv-start-1' });
-  assert.match(startBefore, /唯一项目卡片/);
+  assert.equal(startBefore, null, 'Opening context must stay profile-only and never dump Project Memory Index');
 
   // Delete card permanently, then try stale edit with old expectedContentHash -> MUST throw ECONFLICT, never resurrect!
   await commitDeleteCardPermanently({ paths, searchDb, workflowDb, id: saved.card.id, expectedContentHash: origHash });
@@ -1441,4 +1443,216 @@ test('UI renders Chinese category filters & batch controls and Sidecar batch end
   assert.equal(getCardById(sidecar.searchDb, c1.id), null);
   assert.equal(getCardById(sidecar.searchDb, c3.id), null);
   assert.equal(getCardById(sidecar.searchDb, c2.id).status, 'active');
+});
+
+test('Turn-1 prompt-driven recall: profile-only opening, zero unrelated global/project index dump, subagent skip, and no ghost commit on IPC timeout', async t => {
+  const { dir, paths, config, searchDb, workflowDb } = makeTempEnv(t);
+  const env = { ...process.env, FY1_MEMORY_DATA_DIR: dir };
+  const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+
+  // 1. hooks.json must NOT register unconditional SessionStart; default hookBudgetMs >= 1500
+  const hooksJson = JSON.parse(fs.readFileSync(path.join(repoRoot, 'hooks.json'), 'utf8'));
+  assert.equal(hooksJson['fy1-memory'].SessionStart, undefined, 'Unconditional SessionStart hook must be removed from hooks.json');
+  assert.ok(Array.isArray(hooksJson['fy1-memory'].PreInvocation) && hooksJson['fy1-memory'].PreInvocation.length > 0);
+  assert.ok(config.retrieval.hookBudgetMs >= 1500, `Expected default hookBudgetMs >= 1500, got ${config.retrieval.hookBudgetMs}`);
+
+  // 2. Seed Resident Profile + unrelated global UI card + Rust cache card + project card
+  writeProfileMarkdown(paths, '- 主力环境: Windows 11 台式机 9800X3D + 48GB');
+  const uiCard = await commitSaveCard({
+    paths, searchDb, workflowDb,
+    payload: {
+      scope: 'global', type: 'feedback',
+      title: '深色底禁止叠加半透明彩色覆盖层',
+      body: '深色背景下的按钮与横幅禁止使用半透明彩色覆盖层。',
+      tags: ['ui', 'dark-mode'], source: 'explicit', importance: 5,
+    },
+  });
+  const rustCard = await commitSaveCard({
+    paths, searchDb, workflowDb,
+    payload: {
+      scope: 'global', type: 'feedback',
+      title: 'Rust 构建缓存与 WSL2 磁盘清理规范',
+      body: '清理 C 盘空间时优先检查 Rust target 构建缓存与 WSL2 原生构建目录。',
+      tags: ['rust', 'disk'], source: 'explicit', importance: 4,
+    },
+  });
+  await commitSaveCard({
+    paths, searchDb, workflowDb,
+    payload: {
+      scope: 'project', project_key: 'proj_unrelated', type: 'project',
+      title: '项目专属内部决策卡片',
+      body: '此卡片绝不应在开场被无条件硬塞。',
+      source: 'explicit', importance: 5,
+    },
+  });
+
+  // buildSessionStartContext must ONLY emit Resident Profile, NEVER Global/Project Memory Index
+  const projectIdentity = { projectKey: 'proj_unrelated', displayName: 'unrelated-repo' };
+  const startOnly = buildSessionStartContext({ paths, config, projectIdentity, workflowDb, conversationId: 'conv-profile-only' });
+  assert.match(startOnly, /Resident Profile/);
+  assert.match(startOnly, /9800X3D/);
+  assert.doesNotMatch(startOnly, /Global Memory Index/);
+  assert.doesNotMatch(startOnly, /Project Memory Index/);
+  assert.doesNotMatch(startOnly, /深色底禁止叠加半透明彩色覆盖层/);
+  assert.doesNotMatch(startOnly, /项目专属内部决策卡片/);
+
+  // 3. Turn-1 PreInvocation injects Resident Profile ONCE + ONLY prompt-matching card (zero unrelated UI dump)
+  const turn1Rust = await handleHookPayload(JSON.stringify({
+    hookEventName: 'PreInvocation',
+    conversationId: 'conv-turn1-rust',
+    invocationNum: 0,
+    lastUserInput: 'C盘又爆满了, Rust 构建缓存怎么清理?',
+  }), { env });
+  assert.equal(turn1Rust.output.injectSteps.length, 1);
+  const msg1 = turn1Rust.output.injectSteps[0].systemMessage.systemMessage;
+  assert.match(msg1, /Resident Profile/, 'Turn 1 must include Resident Profile');
+  assert.match(msg1, /Rust 构建缓存与 WSL2 磁盘清理规范/, 'Turn 1 must recall Rust prompt-matched card');
+  assert.doesNotMatch(msg1, /深色底禁止叠加半透明彩色覆盖层/, 'Turn 1 must NOT inject unrelated UI card');
+  assert.doesNotMatch(msg1, /Global Memory Index/);
+
+  // Turn 2 with unrelated question must NOT repeat Resident Profile and must stay silent
+  const turn2Unrelated = await handleHookPayload(JSON.stringify({
+    hookEventName: 'PreInvocation',
+    conversationId: 'conv-turn1-rust',
+    invocationNum: 0,
+    lastUserInput: '今天晚饭吃红烧排骨还是番茄炒蛋',
+  }), { env });
+  assert.deepEqual(turn2Unrelated.output, {}, 'Turn 2 must not repeat profile or inject unrelated cards');
+
+  // Turn 3 asking about dark-mode UI DOES recall the UI card (and still no profile repeat)
+  const turn3Ui = await handleHookPayload(JSON.stringify({
+    hookEventName: 'PreInvocation',
+    conversationId: 'conv-turn1-rust',
+    invocationNum: 0,
+    lastUserInput: '帮我改一下深色底按钮半透明彩色覆盖层样式',
+  }), { env });
+  assert.equal(turn3Ui.output.injectSteps.length, 1);
+  const msg3 = turn3Ui.output.injectSteps[0].systemMessage.systemMessage;
+  assert.doesNotMatch(msg3, /Resident Profile/, 'Profile must only be injected once per session');
+  assert.match(msg3, /深色底禁止叠加半透明彩色覆盖层/);
+
+  // Turn 1 with completely unrelated prompt injects ONLY compact Resident Profile (zero cards)
+  const turn1Unrelated = await handleHookPayload(JSON.stringify({
+    hookEventName: 'PreInvocation',
+    conversationId: 'conv-turn1-clean',
+    invocationNum: 0,
+    lastUserInput: '帮我写一首关于春天的五言绝句',
+  }), { env });
+  assert.equal(turn1Unrelated.output.injectSteps.length, 1);
+  const msgClean = turn1Unrelated.output.injectSteps[0].systemMessage.systemMessage;
+  assert.match(msgClean, /Resident Profile/);
+  assert.doesNotMatch(msgClean, /fy1_memory_recall/);
+  assert.doesNotMatch(msgClean, /深色底禁止叠加半透明彩色覆盖层/);
+
+  // 4. Subagent (empty lastUserInput) skips BOTH PreInvocation AND SessionStart completely
+  for (const hookEventName of ['PreInvocation', 'SessionStart']) {
+    const subRes = await handleHookPayload(JSON.stringify({
+      hookEventName,
+      conversationId: `conv-sub-${hookEventName}`,
+      invocationNum: 0,
+      lastUserInput: '',
+    }), { env });
+    assert.deepEqual(subRes.output, {}, `Subagent ${hookEventName} with empty lastUserInput must inject nothing`);
+  }
+
+  // 5. Timed-out / aborted Sidecar /ipc/recall MUST NOT ghost-commit session_injections, session_budgets, or recall_count
+  const scDir = fs.mkdtempSync(path.join(os.tmpdir(), 'fy1-abort-'));
+  const scPaths = layoutPaths(scDir);
+  ensureDataLayout(scPaths);
+  atomicWriteJson(scPaths.configPath, { embedding: { enabled: false }, llm: { provider: 'off' } });
+  writeProfileMarkdown(scPaths, '- 测试常驻画像');
+  const sidecar = await startMemorySidecar({ standalonePort: 0, dataDirOverride: scDir });
+  t.after(async () => {
+    await sidecar.shutdown();
+    fs.rmSync(scDir, { recursive: true, force: true });
+  });
+
+  const slowCard = await commitSaveCard({
+    paths: scPaths, searchDb: sidecar.searchDb, workflowDb: sidecar.workflowDb,
+    payload: {
+      scope: 'global', type: 'feedback',
+      title: '超慢向量测试卡片',
+      body: '用于验证客户端超时断开后服务端不得误记已注入 rust_cache_sentinel。',
+      source: 'explicit',
+    },
+  });
+
+  // Inject an artificial slow embedder into the running Sidecar so client times out mid-flight
+  saveConfigPatch(scPaths.configPath, { embedding: { enabled: true } });
+  sidecar.embedder.state = 'ready';
+  sidecar.embedder.extractor = () => {};
+  let slowDelayMs = 260;
+  let embedQueryCalls = 0;
+  sidecar.embedder.embedQuery = async () => {
+    embedQueryCalls++;
+    await new Promise(r => setTimeout(r, slowDelayMs));
+    return new Float32Array([1, 0, 0, 0]);
+  };
+
+  // Case A: Client socket timeout WITHOUT deadlineAt (tests server-side socket close detection)
+  const { callSidecarIpc } = await import('../lib/ipc.mjs');
+  const timedOutSock = await callSidecarIpc(
+    scPaths.runtimePath,
+    '/ipc/recall',
+    {
+      conversationId: 'conv-abort-sock',
+      query: 'rust_cache_sentinel 怎么处理',
+      projectKey: '',
+      includeSessionStart: true,
+    },
+    { timeoutMs: 70 },
+  );
+  assert.equal(timedOutSock.ok, false);
+  assert.equal(timedOutSock.kind, 'timeout');
+
+  // Case B: Client timeout WITH deadlineAt (tests monotonic deadline guard even before TCP FIN poll)
+  const timedOutDeadline = await callSidecarIpc(
+    scPaths.runtimePath,
+    '/ipc/recall',
+    {
+      conversationId: 'conv-abort-1',
+      query: 'rust_cache_sentinel 怎么处理',
+      projectKey: '',
+      includeSessionStart: true,
+      deadlineAt: Date.now() + 55,
+    },
+    { timeoutMs: 70 },
+  );
+  assert.equal(timedOutDeadline.ok, false);
+  assert.equal(timedOutDeadline.kind, 'timeout');
+
+  // Wait for Sidecar's in-flight slow embedder calls to finish
+  await new Promise(r => setTimeout(r, 340));
+
+  // Verify ZERO ghost commits in SQLite for BOTH cases (and slow embedQuery genuinely executed)!
+  assert.equal(embedQueryCalls, 2, 'Slow embedQuery must have executed for both timed-out IPC calls');
+  for (const cid of ['conv-abort-sock', 'conv-abort-1']) {
+    const ghostInj = sidecar.workflowDb.prepare('SELECT * FROM session_injections WHERE conversation_id = ?').all(cid);
+    assert.equal(ghostInj.length, 0, `Aborted /ipc/recall (${cid}) must NOT write ghost rows into session_injections`);
+    const ghostBudget = sidecar.workflowDb.prepare('SELECT * FROM session_budgets WHERE conversation_id = ?').get(cid);
+    assert.ok(!ghostBudget || (ghostBudget.total_chars === 0 && ghostBudget.session_start_injected === 0), `Aborted /ipc/recall (${cid}) must NOT consume session budget`);
+  }
+  assert.equal(getCardById(sidecar.searchDb, slowCard.card.id).recall_count, 0, 'Aborted /ipc/recall must NOT increment recall_count');
+
+  // Subsequent non-timed-out call MUST succeed and inject BOTH Resident Profile and the matched card!
+  slowDelayMs = 15;
+  const recovered = await callSidecarIpc(
+    scPaths.runtimePath,
+    '/ipc/recall',
+    {
+      conversationId: 'conv-abort-1',
+      query: 'rust_cache_sentinel 怎么处理',
+      projectKey: '',
+      includeSessionStart: true,
+      deadlineAt: Date.now() + 2000,
+    },
+    { timeoutMs: 2500 },
+  );
+  assert.equal(recovered.ok, true);
+  assert.match(recovered.data.message, /测试常驻画像/);
+  assert.match(recovered.data.message, /超慢向量测试卡片/);
+  assert.equal(getCardById(sidecar.searchDb, slowCard.card.id).recall_count, 1);
+
+  // Silence unused var check
+  assert.ok(uiCard.card.id && rustCard.card.id);
 });

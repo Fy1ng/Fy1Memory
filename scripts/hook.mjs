@@ -41,7 +41,8 @@ function makeSystemInject(text) {
   };
 }
 
-export async function handleHookPayload(rawInput, { env = process.env } = {}) {
+export async function handleHookPayload(rawInput, { env = process.env, invokedAt = Date.now() } = {}) {
+  const callStartMs = Number.isFinite(invokedAt) ? invokedAt : Date.now();
   // Prevent infinite recursion from background Antigravity extraction/Dreaming workers
   if (env.FY1_MEMORY_WORKER === '1') {
     return { output: {}, skipped: 'worker_recursion' };
@@ -78,7 +79,11 @@ export async function handleHookPayload(rawInput, { env = process.env } = {}) {
     if (['USER_CANCELED', 'ERROR', 'TERMINAL_CUSTOM_HOOK'].includes(term)) {
       return { output: { decision: 'allow' }, skipped: `termination_${term}` };
     }
-  } else if (eventName !== 'SessionStart') {
+  } else if (eventName === 'SessionStart') {
+    if (!String(event.lastUserInput || '').trim()) {
+      return { output: {}, skipped: 'empty_user_input' };
+    }
+  } else {
     return { output: {}, skipped: 'unsupported_event' };
   }
 
@@ -120,13 +125,18 @@ export async function handleHookPayload(rawInput, { env = process.env } = {}) {
   const conversationId = String(event.conversationId || '').trim();
 
   if (eventName === 'SessionStart') {
-    const budgetMs = Math.max(120, Number(config.retrieval?.hookBudgetMs || 600));
-    const remaining = Math.max(80, budgetMs - (Date.now() - startMs));
+    const budgetMs = Math.max(150, Number(config.retrieval?.hookBudgetMs || 1500));
+    const remaining = Math.max(120, budgetMs - (Date.now() - callStartMs));
+    const ipcTimeout = Math.min(remaining, 800);
     const ipc = await callSidecarIpc(
       paths.runtimePath,
       '/ipc/session-start',
-      { conversationId, projectIdentity },
-      { timeoutMs: Math.min(remaining, 400) },
+      {
+        conversationId,
+        projectIdentity,
+        deadlineAt: Date.now() + Math.max(50, ipcTimeout - 25),
+      },
+      { timeoutMs: ipcTimeout },
     );
     if (ipc.ok) {
       return { output: makeSystemInject(ipc.data?.message || ''), mode: 'sidecar' };
@@ -162,8 +172,8 @@ export async function handleHookPayload(rawInput, { env = process.env } = {}) {
       return { output: {}, skipped: 'trivial_prompt' };
     }
 
-    const budgetMs = Math.max(150, Number(config.retrieval?.hookBudgetMs || 600));
-    const ipcTimeout = Math.max(100, budgetMs - (Date.now() - startMs) - 60);
+    const budgetMs = Math.max(150, Number(config.retrieval?.hookBudgetMs || 1500));
+    const ipcTimeout = Math.max(150, budgetMs - (Date.now() - callStartMs) - 60);
     const ipc = await callSidecarIpc(
       paths.runtimePath,
       '/ipc/recall',
@@ -171,6 +181,9 @@ export async function handleHookPayload(rawInput, { env = process.env } = {}) {
         conversationId,
         query: cleanQuery,
         projectKey: projectIdentity?.projectKey || '',
+        projectIdentity,
+        includeSessionStart: true,
+        deadlineAt: Date.now() + Math.max(50, ipcTimeout - 25),
       },
       { timeoutMs: ipcTimeout },
     );
@@ -181,40 +194,54 @@ export async function handleHookPayload(rawInput, { env = process.env } = {}) {
       return { output: {}, skipped: 'ipc_auth_error' };
     }
 
-    // Strict deadline fallback: BM25-only direct read (<= 50ms DB wait)
-    const fallbackBudget = Math.max(100, Number(config.retrieval?.cliFallbackBudgetMs || 300));
-    if (Date.now() - startMs > fallbackBudget) {
+    // Strict deadline fallback: Resident Profile (once) + BM25-only direct read (<= 50ms DB wait)
+    const fallbackBudget = Math.max(100, Number(config.retrieval?.cliFallbackBudgetMs || 400));
+    if (Date.now() - callStartMs > fallbackBudget) {
       return { output: {}, skipped: 'budget_exhausted' };
     }
 
     const fs = await import('node:fs');
-    if (!fs.existsSync(paths.indexDbPath)) {
-      return { output: {}, skipped: 'no_index_yet' };
-    }
-    const [{ openSearchIndexDb, openWorkflowDb, suppressSqliteWarning }, { buildRecallInjection, hybridRetrieve }] = await Promise.all([
+    const [
+      { openSearchIndexDb, openWorkflowDb, suppressSqliteWarning },
+      { buildRecallInjection, buildSessionStartContext, hybridRetrieve },
+    ] = await Promise.all([
       import('../lib/db.mjs'),
       import('../lib/retriever.mjs'),
     ]);
     suppressSqliteWarning();
+    ensureDataLayout(paths);
     let sDb;
     let wfDb;
     try {
-      sDb = openSearchIndexDb(paths.indexDbPath, { readOnly: true, busyTimeoutMs: 50 });
       wfDb = openWorkflowDb(paths.workflowDbPath, { busyTimeoutMs: 50 });
-      const candidates = hybridRetrieve({
-        searchDb: sDb,
-        query: cleanQuery,
-        projectKey: projectIdentity?.projectKey || '',
+      const profileMsg = buildSessionStartContext({
+        paths,
         config,
-        queryVector: null,
-      });
-      const { message } = buildRecallInjection({
-        candidates,
-        config,
+        projectIdentity,
         workflowDb: wfDb,
         conversationId,
       });
-      return { output: makeSystemInject(message), mode: 'fallback_bm25' };
+
+      let recallMsg = '';
+      if (fs.existsSync(paths.indexDbPath)) {
+        sDb = openSearchIndexDb(paths.indexDbPath, { readOnly: true, busyTimeoutMs: 50 });
+        const candidates = hybridRetrieve({
+          searchDb: sDb,
+          query: cleanQuery,
+          projectKey: projectIdentity?.projectKey || '',
+          config,
+          queryVector: null,
+        });
+        recallMsg = buildRecallInjection({
+          candidates,
+          config,
+          workflowDb: wfDb,
+          conversationId,
+        }).message;
+      }
+
+      const combined = [profileMsg, recallMsg].filter(Boolean).join('\n\n');
+      return { output: makeSystemInject(combined), mode: 'fallback_bm25' };
     } catch {
       return { output: {}, skipped: 'fallback_bm25_error' };
     } finally {
@@ -298,7 +325,7 @@ if (isDirect) {
   try {
     raw = await readStdin();
     try { eventName = String(JSON.parse(raw)?.hookEventName || ''); } catch {}
-    const { output } = await handleHookPayload(raw);
+    const { output } = await handleHookPayload(raw, { invokedAt: startMs });
     emitAndExit(output || (eventName === 'Stop' ? { decision: 'allow' } : {}));
   } catch {
     emitAndExit(eventName === 'Stop' ? { decision: 'allow' } : {});
